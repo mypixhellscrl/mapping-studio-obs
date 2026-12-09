@@ -1,0 +1,1229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mapping Studio - Control</title>
+<style>
+  :root { --or:#FF8C1A; --line:#3a3a3a; }
+  html, body { margin:0; background:#1b1b1b; color:#f2f2f2; font-family:-apple-system, system-ui, "Segoe UI", Arial, sans-serif; font-size:13px; }
+  body { padding:10px 10px 150px; box-sizing:border-box; }
+  #tl { position:fixed; left:0; right:0; bottom:0; background:#161616; border-top:1px solid #333; padding:6px 8px; box-sizing:border-box; z-index:50; }
+  #tl button { font-size:12px; padding:5px 8px; }
+  #tl input[type=number] { background:#222; color:#f2f2f2; border:1px solid #333; border-radius:4px; padding:3px; font:inherit; font-size:12px; }
+  h1 { margin:0 0 6px; color:var(--or); font-size:17px; }
+  h2 { margin:12px 0 5px; color:var(--or); font-size:11px; text-transform:uppercase; letter-spacing:.08em; }
+  details.fold { margin:6px 0 2px; border-top:1px solid #2c2c2c; }
+  details.fold > summary { cursor:pointer; list-style:none; padding:8px 0 6px; color:var(--or); font-size:11px; font-weight:600;
+    text-transform:uppercase; letter-spacing:.08em; user-select:none; }
+  details.fold > summary::-webkit-details-marker { display:none; }
+  details.fold > summary::before { content:"▸"; display:inline-block; width:14px; }
+  details.fold[open] > summary::before { content:"▾"; }
+  details.fold > summary:hover { color:#ffb14d; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  button { background:#262626; color:#f2f2f2; border:1px solid var(--line); border-radius:8px; padding:7px 6px;
+    cursor:pointer; font:inherit; font-size:12px; display:flex; flex-direction:column; align-items:center; gap:3px; }
+  button:hover { border-color:var(--or); }
+  button.on { background:var(--or); color:#111; border-color:var(--or); font-weight:600; }
+  button.on svg { stroke:#111; }
+  button.wide { width:100%; flex-direction:row; justify-content:center; }
+  .ic { width:20px; height:20px; fill:none; stroke:var(--or); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  input[type=text] { width:100%; box-sizing:border-box; background:#222; color:#f2f2f2; border:1px solid var(--line);
+    border-radius:6px; padding:6px; font:inherit; font-size:12px; margin-bottom:6px; }
+  input[type=text]:focus { outline:none; border-color:var(--or); }
+  .row { display:flex; gap:6px; align-items:center; }
+  .row input[type=text] { margin:0; }
+  label.chk { display:flex; align-items:center; gap:8px; margin-top:8px; }
+  input[type=checkbox] { accent-color:var(--or); width:16px; height:16px; }
+  input[type=range] { width:100%; accent-color:var(--or); margin-top:6px; }
+  #frame { width:100%; aspect-ratio:16/9; display:block; background:#111; border:1px solid var(--line); border-radius:8px;
+    margin-top:6px; cursor:crosshair; touch-action:none; }
+  .note { color:#888; font-size:11px; line-height:1.4; margin:8px 0 0; }
+  #status { color:#888; font-size:11px; margin-top:6px; min-height:14px; }
+  svg.sym { display:none; }
+  .tabs { display:flex; gap:4px; flex-wrap:wrap; margin:6px 0 4px; }
+  .tab { flex:1 1 auto; padding:6px 8px; font-size:12px; flex-direction:row; justify-content:center; }
+  .tp { display:none; }
+  .tp.on { display:block; }
+  .names { color:#aaa; font-size:11px; margin-top:6px; line-height:1.6; word-break:break-all; }
+  #media, #music { display:none; }
+  .ic { width:20px; height:20px; }
+  #bMedia svg, #bMusic svg, #bPlay svg { stroke:var(--or); }
+</style>
+</head>
+<body>
+
+<svg class="sym" width="0" height="0"><defs>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></symbol>
+  <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v5h5"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20l4-1L19 8l-3-3L5 16z"/><path d="M14 6l3 3"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+  <symbol id="i-clear" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-invert" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><rect x="8" y="8" width="8" height="8" fill="#FF8C1A"/></symbol>
+</defs></svg>
+
+<h1>Mapping Studio</h1>
+<nav class="tabs">
+  <button class="tab" data-tab="calques">Layers</button>
+  <button class="tab" data-tab="contenu">Content</button>
+  <button class="tab" data-tab="mapping">Mapping</button>
+  <button class="tab" data-tab="effets">Effects</button>
+  <button class="tab" data-tab="solides">Solids</button>
+  <button class="tab" data-tab="audio">Audio</button>
+</nav>
+
+
+<div class="tp" data-tab="calques">
+<h2>Presets</h2>
+<input type="text" id="presetName" placeholder="Preset name">
+<button id="bPresetSave" class="wide" style="margin-top:6px">Save current settings</button>
+<select id="presetList" style="width:100%;margin-top:8px;background:#222;color:#f2f2f2;border:1px solid #3a3a3a;border-radius:6px;padding:5px;font:inherit"></select>
+<div class="grid" style="margin-top:6px">
+  <button id="bPresetLoad">Load</button>
+  <button id="bPresetDel">Delete</button>
+</div>
+<p class="note">A preset keeps the layers, their settings and the music reaction. Files (images, videos, folders, feeds) stay in the browser: a preset does not copy them.</p>
+
+<h2>Layers</h2>
+<div id="layers" style="display:grid;grid-template-columns:1fr 1fr;gap:6px"></div>
+<div class="grid" style="margin-top:6px">
+  <button id="bAddL">+ Add layer</button>
+  <button id="bDelL">Delete this layer</button>
+</div>
+<input type="text" id="lName" placeholder="Layer name" style="margin-top:8px">
+<label class="chk"><input type="checkbox" id="lOn"> Layer visible</label>
+<p class="note">Layer 1 is at the back, the last one is on top. Each layer has its own image, corners, mask, effects and solids. Effects, solids and randomisation act on the selected layer.</p>
+</div>
+<div class="tp" data-tab="contenu">
+<h2>Photo folder (selected layer)</h2>
+<div class="grid">
+  <button id="bFolder">Choose a folder</button>
+  <button id="bFolderOff">Remove folder</button>
+</div>
+<input type="file" id="fFolder" webkitdirectory multiple accept="image/*" hidden>
+<div class="names"><span id="folderName">No folder</span></div>
+<label class="chk"><input type="checkbox" id="cFolder"> Random slideshow</label>
+<label class="chk" style="margin-top:4px">Change every <span id="photoLbl">8.0</span> s</label>
+<input type="range" id="rPhoto" min="1" max="600" step="1">
+<p class="note">While the slideshow is running, the folder's photos replace the layer's image or video.</p>
+</div>
+<div class="tp" data-tab="contenu">
+<h2>RSS feed (selected layer)</h2>
+<input type="text" id="rssUrl" placeholder="RSS feed address (https://…)">
+<div class="grid">
+  <button id="bRssLoad">Load feed</button>
+  <button id="bRssOff">Stop feed</button>
+</div>
+<textarea id="rssPaste" placeholder="Or paste the feed's XML content here" style="width:100%;box-sizing:border-box;height:60px;background:#222;color:#f2f2f2;border:1px solid #3a3a3a;border-radius:6px;font:inherit;font-size:11px;margin-top:6px"></textarea>
+<button id="bRssPaste" class="wide" style="margin-top:6px">Use pasted content</button>
+<div class="names"><span id="rssName">No feed</span></div>
+<label class="chk"><input type="checkbox" id="cRss"> Card display</label>
+<label class="chk" style="margin-top:4px">Change message every <span id="rssLbl">8.0</span> s</label>
+<input type="range" id="rRss" min="1" max="600" step="1">
+<p class="note">The dock must stay open to refresh the feed every 10 minutes. If the site refuses direct reading, paste the feed's content instead.</p>
+<div id="feedStyleBox"></div>
+</div>
+<div class="tp" data-tab="contenu">
+<h2>Content</h2>
+<div class="grid">
+  <button id="bMedia"><svg class="ic"><use href="#i-media"/></svg>Image / video</button>
+  <button id="bMusic"><svg class="ic"><use href="#i-music"/></svg>Music</button>
+</div>
+<div class="names"><span id="mediaName">No image or video</span><br><span id="musicName">No music</span></div>
+<input type="file" id="fMedia" accept="image/*,video/*" hidden>
+<input type="file" id="fMusic" accept="audio/*,video/*" hidden>
+<div class="grid" style="margin-top:6px">
+  <button id="bPlay"><svg class="ic"><use href="#i-play"/></svg>Play / pause</button>
+  <button id="bStop"><svg class="ic"><use href="#i-pause"/></svg>Pause</button>
+</div>
+</div>
+<div class="tp" data-tab="mapping">
+<h2>Warp and mask</h2>
+<div id="masks" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px"></div>
+<div class="grid" style="margin-top:6px">
+  <button id="bAddM">+ Mask</button>
+  <button id="bDelM">Delete this mask</button>
+</div>
+<label class="chk" style="margin-top:0"><input type="checkbox" id="cCurve"> Curved outline (automatic Bézier curves)</label>
+<label class="chk" style="margin-top:6px">Outline width: <span id="strokeLbl">0 px</span></label>
+<input type="range" id="rStroke" min="0" max="40" step="1">
+<label class="chk" style="margin-top:6px">Outline colour: <input type="color" id="strokeCol" style="width:44px;height:26px;border:none;background:none;padding:0;vertical-align:middle"></label>
+<select id="strokeMod" style="width:100%;margin-top:6px;background:#222;color:#f2f2f2;border:1px solid #3a3a3a;border-radius:6px;padding:5px;font:inherit">
+  <option value="0">Fixed outline</option>
+  <option value="1">Modifier: pulse</option>
+  <option value="2">Modifier: rotating colour</option>
+  <option value="3">Modifier: bass reaction</option>
+</select>
+<label class="chk" style="margin-top:6px">Animation speed: <span id="strokeSpdLbl">1.0</span> Hz</label>
+<input type="range" id="rStrokeSpd" min="1" max="50" step="1">
+<div class="grid" style="margin-top:6px">
+  <button id="bSmooth">Smooth point</button>
+  <button id="bSharp">Corner point</button>
+</div>
+<p class="note">With “Arrow”, select a point then drag its handles to shape the curve. “Corner point” makes the point sharp; “Smooth point” recalculates its curvature automatically.</p>
+<canvas id="frame"></canvas>
+<p class="note">Arrow: click a mask point and drag it, or move it with the keyboard arrows (Shift for a big step, Delete to remove it). Pen: click to add a point.</p>
+<div class="grid" style="margin-top:6px">
+  <button id="bArrow">↖ Arrow</button>
+  <button id="bPen"><svg class="ic"><use href="#i-pen"/></svg>Pen</button>
+  <button id="bUndo"><svg class="ic"><use href="#i-undo"/></svg>Undo point</button>
+  <button id="bClear"><svg class="ic"><use href="#i-clear"/></svg>Clear mask</button>
+  <button id="bInv"><svg class="ic"><use href="#i-invert"/></svg>Invert</button>
+  <button id="bReset" style="grid-column:span 2"><svg class="ic"><use href="#i-reset"/></svg>Full frame</button>
+</div>
+<p class="note">Drag the 4 orange corners to align the image. In pen mode, click to place points; right-click to undo the last one.</p>
+</div>
+<div class="tp" data-tab="effets">
+<h2>Stacked effects</h2>
+<div id="slots"></div>
+<div class="grid" style="margin-top:6px">
+  <button id="bRandom">Random (intensities and settings)</button>
+  <button id="bNone">Turn all off</button>
+</div>
+<label class="chk"><input type="checkbox" id="cAuto"> Automatic random</label>
+<label class="chk" style="margin-top:4px">Every <span id="everyLbl">8.0</span> s</label>
+<input type="range" id="rEvery" min="1" max="600" step="1">
+<label class="chk" style="margin-top:6px"><input type="checkbox" id="cRandFx" checked> Include effects (intensities and settings)</label>
+<label class="chk" style="margin-top:4px"><input type="checkbox" id="cRandSol"> Include solids (colour, pattern, mode)</label>
+<label class="chk" style="margin-top:4px">Fade between values: <span id="fadeLbl">1.0</span> s</label>
+<input type="range" id="rFade" min="0" max="50" step="1">
+</div>
+<div class="tp" data-tab="calques">
+<h2>Layer</h2>
+<label class="chk" style="margin-top:0">Opacity</label>
+<input type="range" id="rOpa" min="0" max="100" step="1">
+<label class="chk"><input type="checkbox" id="cGrid"> Calibration grid (replaces content)</label>
+<label class="chk" style="margin-top:4px"><input type="checkbox" id="cGridOff"> Never show the grid by default</label>
+<button id="bLayerReset" class="wide" style="margin-top:8px">Reset this layer</button>
+<p class="note">Reset puts the corners, mask, effects, solids and opacity back to default. The layer's image, folder and feed are kept.</p>
+</div>
+<div class="tp" data-tab="solides">
+<h2>Colour solids</h2>
+<div id="solids"></div>
+<div class="grid" style="margin-top:6px">
+  <button id="bSolRand">Random (solids)</button>
+  <button id="bSolOff">Turn all off</button>
+</div>
+</div>
+<div class="tp" data-tab="audio">
+<h2>Music reaction</h2>
+<label class="chk"><input type="checkbox" id="cReact"> Enabled</label>
+<input type="range" id="rGain" min="0" max="200" step="5">
+<p class="note">In each effect or solid, “React to” chooses the sound band to follow: bass, mids or treble.</p>
+</div>
+
+<div id="status"></div>
+
+<div id="tl">
+  <div class="row" style="justify-content:space-between">
+    <b style="font-size:12px">Scenes</b>
+    <span id="tlState" class="note" style="margin:0">Stopped</span>
+  </div>
+  <div id="tlWrap" style="position:relative; margin:6px 0">
+    <div id="tlList" style="display:flex; gap:3px; height:34px"></div>
+    <div id="tlHead" style="position:absolute; top:-3px; bottom:-3px; left:0; width:2px; background:#fff; display:none; pointer-events:none"></div>
+  </div>
+  <div class="row" style="flex-wrap:wrap; gap:6px">
+    <button id="bTlPlay">▶ Play</button>
+    <button id="bTlStop">■ Stop</button>
+    <button id="bTlAdd">+ Scene</button>
+    <button id="bTlDel">Delete</button>
+    <label style="font-size:12px">Duration <input id="tlDur" type="number" min="0.5" step="0.5" style="width:56px"> s</label>
+    <label style="font-size:12px">Fade <input id="tlFade" type="number" min="0" step="0.5" style="width:56px"> s</label>
+    <label class="chk" style="margin:0; font-size:12px"><input type="checkbox" id="tlLoop" checked> Loop</label>
+  </div>
+</div>
+<script>
+"use strict";
+const KEY = "mapping-studio-v1";
+const MAX_PTS = 32;
+const DEFAULT_CORNERS = [[0,0],[1,0],[1,1],[0,1]];
+const bc = ("BroadcastChannel" in window) ? new BroadcastChannel("mapping-studio") : null;
+
+const state = { layers: [], sel: 0, music: "", musicName: "", musicVer: null, react: false, gain: 0.5, auto: false, everyT: 80, fadeT: 10, cmd: null };
+try { Object.assign(state, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) {}
+// les solides ne sont jamais tirés au sort au démarrage : il faut recocher « Inclure les solides » à chaque session
+state.randSol = false;
+const MAX_LAYERS = 4;
+const MAX_MASKS = 4;
+function newMask() {
+  return { points: [], tangents: [], curve: false, invert: false, strokeW: 0, strokeMod: 0, strokeSpd: 10, strokeCol: "#FF8C1A" };
+}
+function normMask(m) {
+  if (!Array.isArray(m.points)) m.points = [];
+  if (!Array.isArray(m.tangents)) m.tangents = [];
+  m.curve = !!m.curve; m.invert = !!m.invert;
+  if (m.strokeW == null) m.strokeW = 0;
+  if (m.strokeMod == null) m.strokeMod = 0;
+  if (!m.strokeSpd) m.strokeSpd = 10;
+  if (!m.strokeCol) m.strokeCol = "#FF8C1A";
+  return m;
+}
+function defSolid(col) { return { on: false, col: col, tex: 0, mode: 0, amt: 0.5, scale: 0.5, spd: 0.3, hue: 0 }; }
+function newLayer(id) {
+  return {
+    id: id, name: "Layer " + id, on: true, mediaKey: "media-" + id, mediaName: "", mediaVer: null,
+    corners: DEFAULT_CORNERS.map(p => p.slice()), masks: [newMask()],
+    slots: [0, 1, 2, 3].map(() => ({ fx: 0, amt: 0.5, p: 0.5 })),
+    solids: [defSolid("#ff8c1a"), defSolid("#1e5ac8")], opacity: 1,
+    folderKey: "folder-" + id, folderCount: 0, folderVer: null, folderOn: false, photoEvery: 80,
+    feedUrl: "", feedItems: [], feedSource: "", feedVer: null, feedOn: false, feedEvery: 80,
+    gridForce: false,
+  };
+}
+function normLayer(l) {
+  if (!Array.isArray(l.corners) || l.corners.length !== 4) l.corners = DEFAULT_CORNERS.map(p => p.slice());
+  if (!Array.isArray(l.masks) || !l.masks.length) {
+    // anciens réglages (un seul masque) : ils deviennent le masque 1
+    const m = newMask();
+    ["points", "tangents", "curve", "invert", "strokeW", "strokeMod", "strokeSpd", "strokeCol"].forEach(k => {
+      if (l[k] !== undefined) m[k] = l[k];
+      delete l[k];
+    });
+    l.masks = [m];
+  }
+  l.masks = l.masks.slice(0, MAX_MASKS).map(normMask);
+  if (!Array.isArray(l.tangents)) l.tangents = [];
+  if (l.curve == null) l.curve = false;
+  if (l.strokeW == null) l.strokeW = 0;
+  if (l.strokeMod == null) l.strokeMod = 0;
+  if (!l.strokeSpd) l.strokeSpd = 10;
+  if (!l.strokeCol) l.strokeCol = "#FF8C1A";
+  l.invert = !!l.invert;
+  if (!Array.isArray(l.slots)) l.slots = [];
+  while (l.slots.length < 4) l.slots.push({ fx: 0, amt: 0.5, p: 0.5 });
+  l.slots = l.slots.slice(0, 4);
+  if (!Array.isArray(l.solids)) l.solids = [];
+  while (l.solids.length < 2) l.solids.push(defSolid("#1e5ac8"));
+  l.solids = l.solids.slice(0, 2);
+  if (l.opacity == null) l.opacity = 1;
+  if (l.on == null) l.on = true;
+  if (!l.mediaKey) l.mediaKey = "media-" + l.id;
+  if (!l.folderKey) l.folderKey = "folder-" + l.id;
+  if (l.folderOn == null) l.folderOn = false;
+  if (!l.photoEvery) l.photoEvery = 80;
+  if (l.feedUrl == null) l.feedUrl = "";
+  if (!Array.isArray(l.feedItems)) l.feedItems = [];
+  if (l.feedSource == null) l.feedSource = "";
+  if (l.feedOn == null) l.feedOn = false;
+  if (!l.feedEvery) l.feedEvery = 80;
+  if (l.gridForce == null) l.gridForce = false;
+  if (l.gridOff == null) l.gridOff = false;
+  return l;
+}
+function normalizeLayers() {
+  if (!Array.isArray(state.layers) || state.layers.length === 0) {
+    // ancienne version à un seul calque : ses réglages et son média deviennent le calque 1
+    const l = newLayer(1);
+    l.mediaKey = "media";
+    ["corners", "points", "invert", "slots", "solids", "opacity", "mediaName", "mediaVer"].forEach(k => {
+      if (state[k] !== undefined) l[k] = state[k];
+      delete state[k];
+    });
+    state.layers = [l];
+  }
+  state.layers = state.layers.slice(0, MAX_LAYERS).map(normLayer);
+  state.sel = Math.min(Math.max(state.sel | 0, 0), state.layers.length - 1);
+}
+normalizeLayers();
+const L = () => state.layers[state.sel];
+
+const $ = id => document.getElementById(id);
+
+// ------------------------------------------------------------ contrôle des motifs GLSL des solides
+const probeCtrl = document.createElement("canvas").getContext("webgl2");
+function glslCheck(code) {
+  if (!code || !code.trim()) return "";
+  if (!probeCtrl) return "WebGL 2 indisponible";
+  const src = "#version 300 es\nprecision highp float;\nout vec4 o;\nfloat userSol0(vec2 t, float sc, float tm) {\n" + code + "\nreturn 0.0;\n}\nvoid main() { o = vec4(userSol0(vec2(0.5), 0.5, 0.0)); }";
+  const vs = probeCtrl.createShader(probeCtrl.VERTEX_SHADER);
+  probeCtrl.shaderSource(vs, "#version 300 es\nvoid main() { gl_Position = vec4(0.0); }"); probeCtrl.compileShader(vs);
+  const fs = probeCtrl.createShader(probeCtrl.FRAGMENT_SHADER);
+  probeCtrl.shaderSource(fs, src); probeCtrl.compileShader(fs);
+  const ok = probeCtrl.getShaderParameter(fs, probeCtrl.COMPILE_STATUS);
+  const log = ok ? "" : (probeCtrl.getShaderInfoLog(fs) || "erreur de compilation");
+  probeCtrl.deleteShader(vs); probeCtrl.deleteShader(fs);
+  return ok ? "ok" : log;
+}
+function glslMsg(code) {
+  if (!code || !code.trim()) return "";
+  const r = glslCheck(code);
+  return r === "ok" ? "Valid code ✓" : "Error: " + r.split("\n")[0];
+}
+
+// ------------------------------------------------------------ style des cartes RSS
+const FEED_STYLE_DEFAULT = { bg: "#0b0f14", card: "#15202b", border: "#FF8C1A", title: "#ffffff", text: "#d9e1e8", src: "#FF8C1A",
+  x: 7, y: 12.5, w: 86, h: 75, tSize: 54, bSize: 34, tLines: 2, bLines: 4, showSummary: true, showSource: true, showDate: true };
+const FEED_PRESETS = {
+  "Sombre": { bg: "#0b0f14", card: "#15202b", border: "#FF8C1A", title: "#ffffff", text: "#d9e1e8", src: "#FF8C1A" },
+  "Clair": { bg: "#f2f2f2", card: "#ffffff", border: "#1e5ac8", title: "#111111", text: "#333333", src: "#1e5ac8" },
+  "Sobre": { bg: "#000000", card: "#000000", border: "#444444", title: "#ffffff", text: "#bbbbbb", src: "#888888" }
+};
+const FEED_COLORS = [["bg", "Background"], ["card", "Card"], ["border", "Border"], ["title", "Title"], ["text", "Text"], ["src", "Source"]];
+const FEED_NUMS = [["x", "Position X (%)", 0, 100], ["y", "Position Y (%)", 0, 100], ["w", "Largeur (%)", 10, 100], ["h", "Hauteur (%)", 10, 100],
+  ["tSize", "Title size", 30, 90], ["bSize", "Text size", 16, 60], ["tLines", "Title lines", 1, 3], ["bLines", "Summary lines", 1, 8]];
+const FEED_CHECKS = [["showSummary", "Show summary"], ["showSource", "Show source"], ["showDate", "Show date"]];
+let feedFields = {};
+function feedStyleOf(l) { return Object.assign({}, FEED_STYLE_DEFAULT, l.feedStyle || {}); }
+function setFeedStyle(k, v) {
+  L().feedStyle = Object.assign({}, L().feedStyle || {}, { [k]: v });
+  commit();
+}
+function buildFeedStyleBox() {
+  const box = $("feedStyleBox");
+  box.innerHTML = "";
+  const h = document.createElement("h2"); h.textContent = "Card style"; box.appendChild(h);
+  const pre = document.createElement("div"); pre.className = "grid";
+  Object.keys(FEED_PRESETS).forEach(name => {
+    const b = document.createElement("button"); b.textContent = name;
+    b.addEventListener("click", () => { L().feedStyle = Object.assign({}, L().feedStyle || {}, FEED_PRESETS[name]); renderFeedStyle(); commit(); });
+    pre.appendChild(b);
+  });
+  box.appendChild(pre);
+  const row = (label, el) => {
+    const d = document.createElement("label"); d.style.display = "block"; d.style.marginTop = "6px";
+    d.textContent = label; d.appendChild(el); box.appendChild(d);
+  };
+  FEED_COLORS.forEach(([k, lab]) => {
+    const i = document.createElement("input"); i.type = "color";
+    i.addEventListener("input", e => setFeedStyle(k, e.target.value));
+    feedFields[k] = i; row(lab, i);
+  });
+  FEED_NUMS.forEach(([k, lab, mn, mx]) => {
+    const i = document.createElement("input"); i.type = "range"; i.min = mn; i.max = mx; i.step = 1;
+    i.addEventListener("input", e => setFeedStyle(k, +e.target.value));
+    feedFields[k] = i; row(lab, i);
+  });
+  FEED_CHECKS.forEach(([k, lab]) => {
+    const i = document.createElement("input"); i.type = "checkbox";
+    i.addEventListener("change", e => setFeedStyle(k, e.target.checked));
+    feedFields[k] = i;
+    const d = document.createElement("label"); d.className = "chk"; d.appendChild(i); d.appendChild(document.createTextNode(" " + lab));
+    box.appendChild(d);
+  });
+  // filtres et ordre (par calque)
+  const setLayer = (k, v) => { L()[k] = v; commit(); };
+  const hd = document.createElement("h2"); hd.textContent = "Displayed messages"; box.appendChild(hd);
+  const inc = document.createElement("input"); inc.type = "text"; inc.placeholder = "Keywords to include, separated by commas";
+  inc.addEventListener("input", e => setLayer("feedInclude", e.target.value)); feedFields.feedInclude = inc; row("", inc);
+  const exc = document.createElement("input"); exc.type = "text"; exc.placeholder = "Keywords to exclude";
+  exc.addEventListener("input", e => setLayer("feedExclude", e.target.value)); feedFields.feedExclude = exc; row("", exc);
+  const mx = document.createElement("input"); mx.type = "range"; mx.min = 0; mx.max = 100; mx.step = 1;
+  mx.addEventListener("input", e => setLayer("feedMax", +e.target.value)); feedFields.feedMax = mx; row("Maximum number (0 = all)", mx);
+  const ord = document.createElement("select");
+  [["new", "Newest first"], ["old", "Oldest first"], ["random", "Random"]].forEach(([v, t]) => {
+    const o = document.createElement("option"); o.value = v; o.textContent = t; ord.appendChild(o);
+  });
+  ord.addEventListener("change", e => setLayer("feedOrder", e.target.value)); feedFields.feedOrder = ord; row("Ordre", ord);
+  renderFeedStyle();
+}
+function renderFeedStyle() {
+  if (!L()) return;
+  const st = feedStyleOf(L());
+  FEED_COLORS.forEach(([k]) => { feedFields[k].value = st[k]; });
+  FEED_NUMS.forEach(([k]) => { feedFields[k].value = st[k]; });
+  FEED_CHECKS.forEach(([k]) => { feedFields[k].checked = !!st[k]; });
+  feedFields.feedInclude.value = L().feedInclude || "";
+  feedFields.feedExclude.value = L().feedExclude || "";
+  feedFields.feedMax.value = L().feedMax || 0;
+  feedFields.feedOrder.value = L().feedOrder || "new";
+}
+buildFeedStyleBox();
+let maskSel = 0;
+function M() { const ms = L().masks; if (maskSel >= ms.length) maskSel = 0; return ms[maskSel]; }
+let penOn = false, dragIdx = -1, dragKind = "", dragSide = 0, selPt = -1;
+
+function commit() {
+  const s = JSON.stringify(state);
+  try { localStorage.setItem(KEY, s); } catch (e) {}
+  if (bc) bc.postMessage({ type: "state", state: JSON.parse(s) });
+}
+
+// ------------------------------------------------------------ fichiers (IndexedDB, partagé avec la sortie)
+function idbOpen() {
+  return new Promise((resolve, reject) => {
+    const r = indexedDB.open("mapping-studio", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("files");
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+}
+async function putFile(key, file) {
+  const db = await idbOpen();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("files", "readwrite");
+    tx.objectStore("files").put(file, key);
+    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+// ------------------------------------------------------------ éditeur 16:9
+const cv = $("frame"), cx = cv.getContext("2d");
+const O = "#FF8C1A";
+function fit() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = cv.clientWidth, h = cv.clientHeight;
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  draw();
+}
+function toPx(p) { return [p[0] * cv.clientWidth, p[1] * cv.clientHeight]; }
+// masque : points -> contour. Si "courbe" est active, chaque segment devient une courbe de Bézier
+// dont les poignées sont calculées automatiquement à partir des points voisins (Catmull-Rom).
+function flattenMask(l) {
+  const P = l.points || [];
+  const n = Math.min(P.length, 32), CAP = 160;
+  if (n < 3 || !l.curve) return P.slice(0, n);
+  const K = Math.max(2, Math.min(12, Math.floor(CAP / n)));
+  // tangente d'un point : réglée à la main, ou calculée à partir des voisins (lisse)
+  const T = i => {
+    const t = (l.tangents || [])[i];
+    if (t) return t;
+    const a = P[(i - 1 + n) % n], b = P[(i + 1) % n];
+    return [(b[0] - a[0]) / 6, (b[1] - a[1]) / 6];
+  };
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const p1 = P[i], p2 = P[j], t1 = T(i), t2 = T(j);
+    const c1 = [p1[0] + t1[0], p1[1] + t1[1]];
+    const c2 = [p2[0] - t2[0], p2[1] - t2[1]];
+    for (let k = 0; k < K; k++) {
+      const t = k / K, u = 1 - t;
+      const b0 = u * u * u, b1 = 3 * u * u * t, b2 = 3 * u * t * t, b3 = t * t * t;
+      out.push([b0 * p1[0] + b1 * c1[0] + b2 * c2[0] + b3 * p2[0], b0 * p1[1] + b1 * c1[1] + b2 * c2[1] + b3 * p2[1]]);
+    }
+  }
+  return out.slice(0, CAP);
+}
+// tangente réelle d'un point (réglée ou automatique), utilisée pour afficher les poignées
+function tangentOf(l, i) {
+  const P = l.points, n = P.length, t = (l.tangents || [])[i];
+  if (t) return t;
+  const a = P[(i - 1 + n) % n], b = P[(i + 1) % n];
+  return [(b[0] - a[0]) / 6, (b[1] - a[1]) / 6];
+}
+
+function draw() {
+  const w = cv.clientWidth, h = cv.clientHeight;
+  cx.clearRect(0, 0, w, h);
+  cx.fillStyle = "#222"; cx.fillRect(0, 0, w, h);
+  cx.strokeStyle = "#444"; cx.setLineDash([3, 3]); cx.lineWidth = 1;
+  cx.strokeRect(0.5, 0.5, w - 1, h - 1); cx.setLineDash([]);
+
+  // contour de chaque calque : orange ; le calque sélectionné est en vert
+  const drawQuad = (corners, col) => {
+    cx.strokeStyle = col; cx.lineWidth = 1.5; cx.setLineDash([5, 3]);
+    cx.beginPath();
+    corners.forEach((p, i) => { const [x, y] = toPx(p); i ? cx.lineTo(x, y) : cx.moveTo(x, y); });
+    cx.closePath(); cx.stroke(); cx.setLineDash([]);
+    corners.forEach((p, i) => {
+      const [x, y] = toPx(p);
+      cx.fillStyle = "#1b1b1b"; cx.strokeStyle = col; cx.lineWidth = 2;
+      cx.beginPath(); cx.arc(x, y, 7, 0, Math.PI * 2); cx.fill(); cx.stroke();
+      cx.fillStyle = col; cx.font = "bold 10px Arial"; cx.textAlign = "center"; cx.textBaseline = "middle";
+      cx.fillText(String(i + 1), x, y);
+    });
+  };
+  state.layers.forEach((l, j) => { if (j !== state.sel) drawQuad(l.corners, O); });
+  drawQuad(L().corners, "#3ddc84");
+
+  const pts = M().points;
+  if (pts.length) {
+    cx.strokeStyle = O; cx.lineWidth = 1.5; cx.beginPath();
+    flattenMask(M()).forEach((p, i) => { const [x, y] = toPx(p); i ? cx.lineTo(x, y) : cx.moveTo(x, y); });
+    if (pts.length >= 3) { cx.closePath(); cx.fillStyle = "rgba(255,140,26,.2)"; cx.fill(); }
+    cx.stroke();
+    pts.forEach(p => { const [x, y] = toPx(p); cx.fillStyle = O; cx.beginPath(); cx.arc(x, y, 3, 0, Math.PI * 2); cx.fill(); });
+  }
+  if (!penOn && M().curve && selPt >= 0 && selPt < pts.length && pts.length >= 3) {   // poignées de Bézier
+    const P = pts[selPt], t = tangentOf(M(), selPt), c0 = toPx(P);
+    [[P[0] + t[0], P[1] + t[1]], [P[0] - t[0], P[1] - t[1]]].forEach(q => {
+      const h = toPx(q);
+      cx.strokeStyle = "rgba(255,255,255,.6)"; cx.lineWidth = 1; cx.beginPath(); cx.moveTo(c0[0], c0[1]); cx.lineTo(h[0], h[1]); cx.stroke();
+      cx.fillStyle = "#fff"; cx.fillRect(h[0] - 4, h[1] - 4, 8, 8);
+    });
+  }
+  if (!penOn && selPt >= 0 && selPt < pts.length) {   // point sélectionné
+    const [x, y] = toPx(pts[selPt]);
+    cx.strokeStyle = "#fff"; cx.lineWidth = 2; cx.beginPath(); cx.arc(x, y, 7, 0, Math.PI * 2); cx.stroke();
+  }
+  if (penOn) { cx.fillStyle = "rgba(255,140,26,.9)"; cx.font = "10px Arial"; cx.textAlign = "left"; cx.fillText("PLUME", 6, 12); }
+}
+function nearHandle(x, y) {
+  for (let i = 0; i < 4; i++) {
+    const [hx, hy] = toPx(L().corners[i]);
+    if (Math.hypot(hx - x, hy - y) < 14) return i;
+  }
+  return -1;
+}
+function nearPoint(x, y) {
+  let best = -1, bd = 12;
+  M().points.forEach((p, i) => {
+    const [px, py] = toPx(p);
+    const d = Math.hypot(px - x, py - y);
+    if (d < bd) { bd = d; best = i; }
+  });
+  return best;
+}
+// poignée de Bézier du point sélectionné (côté 1 = sortie, -1 = entrée), ou null
+function nearTangent(x, y) {
+  const l = M();
+  if (!l.curve || selPt < 0 || selPt >= l.points.length || l.points.length < 3) return null;
+  const P = l.points[selPt], t = tangentOf(l, selPt);
+  const hs = [{ side: 1, p: [P[0] + t[0], P[1] + t[1]] }, { side: -1, p: [P[0] - t[0], P[1] - t[1]] }];
+  for (const h of hs) {
+    const [hx, hy] = toPx(h.p);
+    if (Math.hypot(hx - x, hy - y) < 10) return { i: selPt, side: h.side };
+  }
+  return null;
+}
+function trimTangents() { if (M().tangents) M().tangents.length = M().points.length; }
+// point dans un quadrilatère (règle de parité, fonctionne même si le quadrilatère est tordu)
+function inQuad(q, px, py) {
+  let inside = false;
+  for (let i = 0, j = q.length - 1; i < q.length; j = i++) {
+    const [xi, yi] = q[i], [xj, yj] = q[j];
+    if ((yi > py) !== (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function norm(e) {
+  const r = cv.getBoundingClientRect();
+  return [Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1), Math.min(Math.max((e.clientY - r.top) / r.height, 0), 1)];
+}
+cv.addEventListener("pointerdown", e => {
+  if (e.button !== 0) return;
+  const r = cv.getBoundingClientRect();
+  const x = e.clientX - r.left, y = e.clientY - r.top;
+  if (penOn) {
+    if (M().points.length < MAX_PTS) M().points.push(norm(e));
+  } else {
+    const hd = nearTangent(x, y);
+    if (hd) { dragKind = "handle"; dragIdx = hd.i; dragSide = hd.side; cv.setPointerCapture(e.pointerId); draw(); commit(); return; }
+    const h = nearHandle(x, y);
+    if (h >= 0) { dragKind = "corner"; dragIdx = h; selPt = -1; }
+    else { dragKind = "point"; dragIdx = nearPoint(x, y); selPt = dragIdx; }
+    if (dragIdx >= 0) cv.setPointerCapture(e.pointerId);
+    else {
+      // rien de touché : sélectionner le calque le plus haut sous le clic (ses coins forment un quadrilatère)
+      const nx = x / cv.clientWidth, ny = y / cv.clientHeight;
+      for (let i = state.layers.length - 1; i >= 0; i--) {
+        const l = state.layers[i];
+        if (l.on === false || !inQuad(l.corners, nx, ny)) continue;
+        if (i !== state.sel) { state.sel = i; selPt = -1; updateButtons(); }
+        break;
+      }
+    }
+  }
+  draw(); commit();
+});
+cv.addEventListener("pointermove", e => {
+  if (dragIdx < 0) return;
+  if (dragKind === "handle") {
+    const P = M().points[dragIdx], m = norm(e);
+    const t = dragSide > 0 ? [m[0] - P[0], m[1] - P[1]] : [P[0] - m[0], P[1] - m[1]];
+    M().tangents = M().tangents || [];
+    M().tangents[dragIdx] = t;
+  } else if (dragKind === "point") M().points[dragIdx] = norm(e);
+  else L().corners[dragIdx] = norm(e);
+  draw(); commit();
+});
+cv.addEventListener("pointerup", () => { dragIdx = -1; });
+cv.addEventListener("contextmenu", e => { e.preventDefault(); if (penOn) { M().points.pop(); trimTangents(); draw(); commit(); } });
+window.addEventListener("resize", fit);
+
+// ------------------------------------------------------------ boutons
+function updateButtons() {
+  renderFeedStyle();
+  $("bPen").classList.toggle("on", penOn);
+  $("bArrow").classList.toggle("on", !penOn);
+  cv.style.cursor = penOn ? "crosshair" : "default";
+  $("bInv").classList.toggle("on", M().invert);
+  $("cReact").checked = state.react;
+  $("rGain").value = Math.round(state.gain * 100);
+  L().slots.forEach((sl, i) => {
+    $("fx" + i).value = String(sl.fx | 0);
+    $("amt" + i).value = Math.round(sl.amt * 100);
+    $("prm" + i).value = Math.round((sl.p == null ? 0.5 : sl.p) * 100);
+    $("plbl" + i).textContent = (sl.fx ? PARAM_NAMES[sl.fx] : "—") + " : " + Math.round((sl.p == null ? 0.5 : sl.p) * 100) + " %";
+    const useAng = ANG_FX.includes(sl.fx | 0);
+    $("ang" + i).style.display = useAng ? "" : "none";
+    $("albl" + i).style.display = useAng ? "" : "none";
+    $("ang" + i).value = sl.ang || 0;
+    $("albl" + i).textContent = "Angle : " + (sl.ang || 0) + " °";
+  });
+  L().solids.forEach((so, i) => {
+    $("son" + i).checked = !!so.on;
+    $("sband" + i).value = String(so.band == null ? 4 : so.band);
+    $("scol" + i).value = so.col;
+    $("stex" + i).value = String(so.tex | 0);
+    $("smode" + i).value = String(so.mode | 0);
+    $("scode" + i).value = so.code || "";
+    $("scodeMsg" + i).textContent = glslMsg(so.code || "");
+    $("samt" + i).value = Math.round((so.amt == null ? 0.5 : so.amt) * 100);
+    $("sang" + i).value = so.ang || 0;
+    $("sfx" + i).checked = !!so.fx;
+    $("sscale" + i).value = Math.round((so.scale == null ? 0.5 : so.scale) * 100);
+    $("sspd" + i).value = Math.round((so.spd == null ? 0.3 : so.spd) * 100);
+    $("shue" + i).value = Math.round((so.hue == null ? 0 : so.hue) * 100);
+  });
+  if (document.activeElement !== $("lName")) $("lName").value = L().name || "";
+  if (document.activeElement !== $("rssUrl")) $("rssUrl").value = L().feedUrl || "";
+  $("cGrid").checked = !!L().gridForce;
+  $("cGridOff").checked = !!L().gridOff;
+  renderMasks();
+  $("cCurve").checked = !!M().curve;
+  $("rStroke").value = M().strokeW || 0;
+  $("strokeLbl").textContent = (M().strokeW || 0) + " px";
+  $("strokeMod").value = String(M().strokeMod | 0);
+  $("strokeCol").value = M().strokeCol || "#FF8C1A";
+  $("rStrokeSpd").value = M().strokeSpd || 10;
+  $("strokeSpdLbl").textContent = ((M().strokeSpd || 10) / 10).toFixed(1);
+  $("cRss").checked = !!L().feedOn;
+  $("rRss").value = L().feedEvery || 80;
+  $("rssLbl").textContent = ((L().feedEvery || 80) / 10).toFixed(1);
+  $("rssName").textContent = L().feedItems.length ? (L().feedSource || "Flux") + " — " + L().feedItems.length + " messages" : "No feed";
+  $("cFolder").checked = !!L().folderOn;
+  $("rPhoto").value = L().photoEvery || 80;
+  $("photoLbl").textContent = ((L().photoEvery || 80) / 10).toFixed(1);
+  $("folderName").textContent = L().folderCount ? L().folderCount + "  photo(s) in the folder" : "No folder";
+  renderLayers();
+  $("lOn").checked = L().on !== false;
+  for (let i = 0; i < 4; i++) $("band" + i).value = String(L().slots[i].band | 0);
+  $("cAuto").checked = !!state.auto;
+  $("cRandFx").checked = state.randFx !== false;
+  $("cRandSol").checked = !!state.randSol;
+  $("rEvery").value = state.everyT || 80;
+  $("everyLbl").textContent = ((state.everyT || 80) / 10).toFixed(1);
+  $("rFade").value = state.fadeT == null ? 10 : state.fadeT;
+  $("fadeLbl").textContent = ((state.fadeT == null ? 10 : state.fadeT) / 10).toFixed(1);
+  $("rOpa").value = Math.round((L().opacity == null ? 1 : L().opacity) * 100);
+  $("mediaName").textContent = L().mediaName || "No image or video";
+  $("musicName").textContent = state.musicName || "No music";
+}
+function setStatus(t) { $("status").textContent = t; }
+
+$("bMedia").addEventListener("click", () => $("fMedia").click());
+$("bMusic").addEventListener("click", () => $("fMusic").click());
+$("fMedia").addEventListener("change", async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  await putFile(L().mediaKey, f);
+  L().mediaName = f.name;
+  L().mediaVer = Date.now();
+  updateButtons(); commit();
+  setStatus("Image or video sent to the output.");
+});
+$("fMusic").addEventListener("change", async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  await putFile("music", f);
+  state.musicName = f.name;
+  state.musicVer = Date.now();
+  updateButtons(); commit();
+  setStatus("Music sent to the output.");
+});
+$("bPlay").addEventListener("click", () => {
+  state.cmd = { type: "play", n: Date.now() };
+  commit();
+  setStatus("Play / pause sent.");
+});
+$("bStop").addEventListener("click", () => {
+  state.cmd = { type: "pause", n: Date.now() };
+  commit();
+  setStatus("Pause sent.");
+});
+$("bPen").addEventListener("click", () => { penOn = !penOn; updateButtons(); draw(); });
+$("bSmooth").addEventListener("click", () => {
+  if (selPt < 0) { setStatus("Select a point first (Arrow)."); return; }
+  M().tangents = M().tangents || []; M().tangents[selPt] = null; draw(); commit();
+});
+$("bSharp").addEventListener("click", () => {
+  if (selPt < 0) { setStatus("Select a point first (Arrow)."); return; }
+  M().tangents = M().tangents || []; M().tangents[selPt] = [0, 0]; draw(); commit();
+});
+$("bArrow").addEventListener("click", () => { penOn = false; updateButtons(); draw(); });
+$("bUndo").addEventListener("click", () => { M().points.pop(); trimTangents(); draw(); commit(); });
+$("bClear").addEventListener("click", () => { M().points = []; draw(); commit(); });
+$("bInv").addEventListener("click", () => { M().invert = !M().invert; updateButtons(); commit(); });
+$("bReset").addEventListener("click", () => { L().corners = DEFAULT_CORNERS.map(p => p.slice()); draw(); commit(); });
+$("cReact").addEventListener("change", e => { state.react = e.target.checked; commit(); });
+$("rGain").addEventListener("input", e => { state.gain = e.target.value / 100; commit(); });
+// quatre emplacements d'effets
+const ANG_FX = [3, 5, 7, 10, 11];   // effets qui ont une direction (angle réglable)
+const PARAM_NAMES = ["", "Warm tint", "Contrast", "Vitesse", "Pixel ratio", "Shift angle", "Luminance threshold", "Line spacing", "Vignette radius", "Grain size", "Mirror axis", "Number of bands", "Colour levels", "Tone", "Blur radius", "Outline width", "Glow radius", "Flash brightness", "Zoom speed"];
+const FX_NAMES = ["None","Black and white","Vivid colours","Ripple","Pixelate","RGB shift","Invert","Scanlines","Vignette","Grain","Mirror","Glitch","Posterize","Sepia","Blur","Edges","Glow","Flash","Pulsing zoom"];
+const BAND_NAMES = ["Overall sound", "Bass", "Mids", "Treble", "No reaction"];
+const slotsBox = $("slots");
+for (let i = 0; i < 4; i++) {
+  const row = document.createElement("div");
+  row.style.cssText = "margin-top:6px;padding:6px;border:1px solid #3a3a3a;border-radius:8px";
+  const sel = document.createElement("select");
+  sel.id = "fx" + i;
+  sel.style.cssText = "width:100%;background:#222;color:#f2f2f2;border:1px solid #3a3a3a;border-radius:6px;padding:5px;font:inherit";
+  FX_NAMES.forEach((n, k) => { const o = document.createElement("option"); o.value = k; o.textContent = n; sel.appendChild(o); });
+  const rng = document.createElement("input");
+  rng.type = "range"; rng.min = 0; rng.max = 100; rng.step = 1; rng.id = "amt" + i;
+  rng.style.cssText = "width:100%;accent-color:#FF8C1A;margin-top:4px";
+  const plbl = document.createElement("div");
+  plbl.id = "plbl" + i;
+  plbl.style.cssText = "color:#aaa;font-size:11px;margin-top:6px";
+  const prng = document.createElement("input");
+  prng.type = "range"; prng.min = 0; prng.max = 100; prng.step = 1; prng.id = "prm" + i;
+  prng.style.cssText = "width:100%;accent-color:#FF8C1A;margin-top:2px";
+  const bsel = document.createElement("select");
+  bsel.id = "band" + i;
+  bsel.style.cssText = sel.style.cssText;
+  BAND_NAMES.forEach((n, k) => { const o = document.createElement("option"); o.value = k; o.textContent = "React to: " + n; bsel.appendChild(o); });
+  const albl = document.createElement("div");
+  albl.id = "albl" + i; albl.style.cssText = "color:#aaa;font-size:11px;margin-top:6px";
+  const arng = document.createElement("input");
+  arng.type = "range"; arng.min = 0; arng.max = 360; arng.step = 1; arng.id = "ang" + i;
+  arng.style.cssText = "width:100%;accent-color:#FF8C1A;margin-top:2px";
+  row.append(sel, bsel, rng, plbl, prng, albl, arng);
+  arng.addEventListener("input", e => { L().slots[i].ang = +e.target.value; albl.textContent = "Angle : " + e.target.value + " °"; commit(); });
+  slotsBox.appendChild(row);
+  sel.addEventListener("change", e => { L().slots[i].fx = parseInt(e.target.value, 10); updateButtons(); commit(); });
+  rng.addEventListener("input", e => { L().slots[i].amt = e.target.value / 100; commit(); });
+  prng.addEventListener("input", e => { L().slots[i].p = e.target.value / 100; commit(); });
+  bsel.addEventListener("change", e => { L().slots[i].band = parseInt(e.target.value, 10); commit(); });
+}
+
+// aléatoire : tire un effet et une intensité au hasard pour chaque emplacement
+// solides de couleur : une ligne par calque
+const TEX_NAMES = ["None","Noise","Stripes","Checkerboard","Dots","Gradient","Radial gradient","Waves","Rings","Plasma","Cells","Diagonals","Grid","GLSL code"];
+const MODE_NAMES = ["Normal","Multiply","Screen"];
+const solidsBox = $("solids");
+for (let i = 0; i < 2; i++) {
+  const row = document.createElement("div");
+  row.style.cssText = "margin-top:6px;padding:6px;border:1px solid #3a3a3a;border-radius:8px";
+  const opts = (names) => names.map((n, k) => `<option value="${k}">${n}</option>`).join("");
+  const sl = (key, label, max) => `<div style="color:#aaa;font-size:11px;margin-top:4px">${label}</div><input type="range" min="0" max="${max}" step="1" id="${key}${i}" style="width:100%;accent-color:#FF8C1A">`;
+  row.innerHTML = `
+    <label class="chk" style="margin-top:0"><input type="checkbox" id="son${i}"> Solid ${i + 1} active</label>
+    <div class="row" style="margin-top:6px"><input type="color" id="scol${i}" style="width:44px;height:28px;border:none;background:none;padding:0"><select id="stex${i}" style="flex:1;background:#222;color:#f2f2f2;border:1px solid #3a3a3a;border-radius:6px;padding:4px;font:inherit">${opts(TEX_NAMES)}</select></div>
+    <select id="smode${i}" style="width:100%;margin-top:6px;background:#222;color:#f2f2f2;border:1px solid #3a3a3a;border-radius:6px;padding:4px;font:inherit">${opts(MODE_NAMES)}</select>
+    <textarea id="scode${i}" spellcheck="false" placeholder="GLSL code (“GLSL code” pattern). Variables: t (position 0 to 1), sc (scale), tm (time). End with a return of a float from 0 to 1." style="width:100%;box-sizing:border-box;height:72px;margin-top:6px;background:#1a1a1a;color:#f2f2f2;border:1px solid #3a3a3a;border-radius:6px;font:12px monospace;padding:6px"></textarea>
+    <div id="scodeMsg${i}" class="note" style="margin:2px 0 0"></div>
+    <select id="sband${i}" style="width:100%;margin-top:6px;background:#222;color:#f2f2f2;border:1px solid #3a3a3a;border-radius:6px;padding:4px;font:inherit">${opts(BAND_NAMES.map(n => "React to: " + n))}</select>
+    ${sl("samt", "Intensity", 100)}
+    ${sl("sscale", "Texture scale", 100)}
+    ${sl("sspd", "Texture speed", 100)}
+    ${sl("shue", "Cyclic hue", 100)}
+    ${sl("sang", "Stripe angle (°)", 360)}
+    <label class="chk"><input type="checkbox" id="sfx${i}"> Apply layer effects (colour)</label>`;
+  solidsBox.appendChild(row);
+  // ordre des solides : glisser la poignée d'un bloc sur l'autre échange les deux solides (le solide 1 est dessiné en dernier)
+  const grip = document.createElement("div");
+  grip.textContent = "⋮⋮ Drag to change order (solid " + (i + 1) + ")";
+  grip.draggable = true;
+  grip.style.cssText = "cursor:grab;color:#aaa;font-size:11px;padding:2px 0 6px;user-select:none";
+  grip.addEventListener("dragstart", e => { e.dataTransfer.setData("text/plain", String(i)); e.dataTransfer.effectAllowed = "move"; });
+  row.insertBefore(grip, row.firstChild);
+  row.addEventListener("dragover", e => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; row.style.outline = "1px dashed #FF8C1A"; });
+  row.addEventListener("dragleave", () => { row.style.outline = ""; });
+  row.addEventListener("drop", e => {
+    e.preventDefault(); row.style.outline = "";
+    const from = parseInt(e.dataTransfer.getData("text/plain"), 10);
+    if (isNaN(from) || from === i) return;
+    const sl = L().solids;
+    [sl[from], sl[i]] = [sl[i], sl[from]];
+    updateButtons(); commit();
+  });
+  $("son" + i).addEventListener("change", e => { L().solids[i].on = e.target.checked; commit(); });
+  $("scol" + i).addEventListener("input", e => { L().solids[i].col = e.target.value; commit(); });
+  $("stex" + i).addEventListener("change", e => { L().solids[i].tex = parseInt(e.target.value, 10); commit(); });
+  $("smode" + i).addEventListener("change", e => { L().solids[i].mode = parseInt(e.target.value, 10); commit(); });
+  $("scode" + i).addEventListener("input", e => { L().solids[i].code = e.target.value; $("scodeMsg" + i).textContent = glslMsg(e.target.value); commit(); });
+  $("samt" + i).addEventListener("input", e => { L().solids[i].amt = e.target.value / 100; commit(); });
+  $("sscale" + i).addEventListener("input", e => { L().solids[i].scale = e.target.value / 100; commit(); });
+  $("sspd" + i).addEventListener("input", e => { L().solids[i].spd = e.target.value / 100; commit(); });
+  $("shue" + i).addEventListener("input", e => { L().solids[i].hue = e.target.value / 100 * 2; commit(); });
+  $("sang" + i).addEventListener("input", e => { L().solids[i].ang = +e.target.value; commit(); });
+  $("sfx" + i).addEventListener("change", e => { L().solids[i].fx = e.target.checked; commit(); });
+  $("sband" + i).addEventListener("change", e => { L().solids[i].band = parseInt(e.target.value, 10); commit(); });
+}
+function randomSolids() {
+  L().solids.forEach(so => {
+    if (!so.on) return;
+    so.col = "#" + [0, 1, 2].map(() => Math.floor(Math.random() * 256).toString(16).padStart(2, "0")).join("");
+    so.tex = Math.floor(Math.random() * 5);
+    so.mode = Math.floor(Math.random() * 3);
+    so.amt = 0.2 + Math.random() * 0.8;
+    so.scale = Math.random();
+    so.spd = Math.random();
+    so.hue = Math.random() * 2;
+  });
+  updateButtons(); commit();
+}
+$("bSolRand").addEventListener("click", randomSolids);
+$("bSolOff").addEventListener("click", () => { L().solids.forEach(so => so.on = false); updateButtons(); commit(); });
+
+// aléatoire : fait varier l'intensité des effets déjà choisis (les effets eux-mêmes ne changent pas)
+function randomize() {
+  // les solides ne changent que si « Inclure les solides » est coché (sinon ils restent tels quels)
+  if (state.randSol === true) randomSolids();
+  if (state.randFx === false) { updateButtons(); commit(); return; }
+  L().slots.forEach(sl => {
+    if (sl.fx) {
+      sl.amt = 0.15 + Math.random() * 0.85;
+      sl.p = Math.random();
+    }
+  });
+  updateButtons(); commit();
+}
+let autoTimer = null;
+function setAuto() {
+  clearInterval(autoTimer);
+  if (state.auto) autoTimer = setInterval(randomize, (state.everyT || 80) * 100);
+}
+$("bRandom").addEventListener("click", randomize);
+$("bNone").addEventListener("click", () => { L().slots.forEach(sl => sl.fx = 0); updateButtons(); commit(); });
+$("cAuto").addEventListener("change", e => { state.auto = e.target.checked; setAuto(); commit(); });
+$("cRandFx").addEventListener("change", e => { state.randFx = e.target.checked; commit(); });
+$("cRandSol").addEventListener("change", e => { state.randSol = e.target.checked; commit(); });
+$("rEvery").addEventListener("input", e => { state.everyT = parseInt(e.target.value, 10); $("everyLbl").textContent = (state.everyT / 10).toFixed(1); setAuto(); commit(); });
+$("rFade").addEventListener("input", e => { state.fadeT = parseInt(e.target.value, 10); $("fadeLbl").textContent = (state.fadeT / 10).toFixed(1); commit(); });
+setAuto();
+$("rOpa").addEventListener("input", e => { L().opacity = e.target.value / 100; commit(); });
+
+// calques : liste, ajout, suppression, visibilité
+function renderLayers() {
+  const box = $("layers");
+  box.innerHTML = "";
+  state.layers.forEach((l, i) => {
+    const b = document.createElement("button");
+    b.textContent = (l.on === false ? "○ " : "● ") + l.name;
+    if (i === state.sel) b.classList.add("on");
+    b.addEventListener("click", () => { state.sel = i; updateButtons(); draw(); commit(); });
+    box.appendChild(b);
+  });
+}
+$("bAddL").addEventListener("click", () => {
+  if (state.layers.length >= MAX_LAYERS) { setStatus("Maximum " + MAX_LAYERS + " layers."); return; }
+  const id = Math.max(0, ...state.layers.map(l => l.id)) + 1;
+  state.layers.push(newLayer(id));
+  state.sel = state.layers.length - 1;
+  updateButtons(); draw(); commit();
+  setStatus("Layer added.");
+});
+$("bDelL").addEventListener("click", () => {
+  if (state.layers.length <= 1) { setStatus("At least one layer must be kept."); return; }
+  state.layers.splice(state.sel, 1);
+  state.sel = Math.max(0, state.sel - 1);
+  updateButtons(); draw(); commit();
+});
+$("lName").addEventListener("input", e => { L().name = e.target.value.trim() || ("Layer " + L().id); renderLayers(); commit(); });
+$("lOn").addEventListener("change", e => { L().on = e.target.checked; updateButtons(); commit(); });
+
+// dossier de photos : tirées au hasard dans le calque sélectionné
+$("bFolder").addEventListener("click", () => $("fFolder").click());
+$("fFolder").addEventListener("change", async e => {
+  const files = Array.from(e.target.files).filter(f => f.type.startsWith("image/"))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  if (!files.length) { setStatus("No image found in this folder."); return; }
+  await putFile(L().folderKey, files);
+  L().folderCount = files.length;
+  L().folderVer = Date.now();
+  L().folderOn = true;
+  updateButtons(); commit();
+  setStatus(files.length + " photos sent to the output.");
+});
+$("bFolderOff").addEventListener("click", () => { L().folderOn = false; updateButtons(); commit(); });
+$("cFolder").addEventListener("change", e => { L().folderOn = e.target.checked; updateButtons(); commit(); });
+$("rPhoto").addEventListener("input", e => { L().photoEvery = parseInt(e.target.value, 10); $("photoLbl").textContent = (L().photoEvery / 10).toFixed(1); commit(); });
+
+// flux RSS : analysé par le dock, affiché en cartes par la sortie
+function parseFeed(text) {
+  const doc = new DOMParser().parseFromString(text, "text/xml");
+  if (doc.querySelector("parsererror")) throw new Error("invalid XML content");
+  const plain = h => (new DOMParser().parseFromString(h || "", "text/html").body.textContent || "").replace(/\s+/g, " ").trim();
+  const field = (n, sel) => { const e = n.querySelector(sel); return e ? e.textContent : ""; };
+  const dateOf = s => {
+    const d = new Date(s);
+    return isNaN(d) ? "" : d.toLocaleDateString("fr-BE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  };
+  const source = (doc.querySelector("channel > title") || doc.querySelector("feed > title") || {}).textContent || "";
+  const items = Array.from(doc.querySelectorAll("item, entry")).slice(0, 30).map(n => ({
+    t: plain(field(n, "title")),
+    x: plain(field(n, "description") || field(n, "summary") || field(n, "content")),
+    d: dateOf(field(n, "pubDate") || field(n, "updated") || field(n, "published")),
+  })).filter(i => i.t || i.x);
+  return { source: source.trim(), items };
+}
+function setFeed(l, text, from) {
+  const f = parseFeed(text);
+  if (!f.items.length) throw new Error("no message found");
+  l.feedItems = f.items; l.feedSource = f.source || from; l.feedVer = Date.now(); l.feedOn = true;
+}
+$("bRssLoad").addEventListener("click", async () => {
+  const url = $("rssUrl").value.trim();
+  if (!url) return;
+  L().feedUrl = url;
+  setStatus("Loading feed…");
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    setFeed(L(), await r.text(), url);
+    updateButtons(); commit();
+    setStatus("Feed loaded: " + L().feedItems.length + " messages.");
+  } catch (e) {
+    setStatus("Cannot read the feed (" + e.message + "). Try “Use pasted content”.");
+  }
+});
+$("bRssPaste").addEventListener("click", () => {
+  try {
+    setFeed(L(), $("rssPaste").value, "Pasted by hand");
+    updateButtons(); commit();
+    setStatus("Pasted content: " + L().feedItems.length + " messages.");
+  } catch (e) { setStatus("Content rejected: " + e.message + "."); }
+});
+$("bRssOff").addEventListener("click", () => { L().feedOn = false; updateButtons(); commit(); });
+$("cRss").addEventListener("change", e => { L().feedOn = e.target.checked; updateButtons(); commit(); });
+$("rRss").addEventListener("input", e => { L().feedEvery = parseInt(e.target.value, 10); $("rssLbl").textContent = (L().feedEvery / 10).toFixed(1); commit(); });
+// actualisation toutes les 10 minutes pour les calques dont le flux a une adresse
+setInterval(async () => {
+  let changed = false;
+  for (const l of state.layers) {
+    if (!l.feedUrl) continue;
+    try {
+      const r = await fetch(l.feedUrl);
+      if (r.ok) { setFeed(l, await r.text(), l.feedUrl); changed = true; }
+    } catch (e) {}
+  }
+  if (changed) { updateButtons(); commit(); }
+}, 10 * 60 * 1000);
+
+// grille de calibrage et réinitialisation du calque sélectionné
+$("cCurve").addEventListener("change", e => { M().curve = e.target.checked; draw(); commit(); });
+$("rStroke").addEventListener("input", e => { M().strokeW = parseInt(e.target.value, 10); $("strokeLbl").textContent = M().strokeW + " px"; commit(); });
+$("strokeCol").addEventListener("input", e => { M().strokeCol = e.target.value; draw(); commit(); });
+$("strokeMod").addEventListener("change", e => { M().strokeMod = parseInt(e.target.value, 10); commit(); });
+$("rStrokeSpd").addEventListener("input", e => { M().strokeSpd = parseInt(e.target.value, 10); $("strokeSpdLbl").textContent = (M().strokeSpd / 10).toFixed(1); commit(); });
+$("cGrid").addEventListener("change", e => { L().gridForce = e.target.checked; commit(); });
+$("cGridOff").addEventListener("change", e => { L().gridOff = e.target.checked; commit(); });
+$("bLayerReset").addEventListener("click", () => {
+  const l = L();
+  l.corners = DEFAULT_CORNERS.map(p => p.slice());
+  l.masks = [newMask()]; maskSel = 0;
+  l.opacity = 1; l.gridForce = false;
+  l.slots = [0, 1, 2, 3].map(() => ({ fx: 0, amt: 0.5, p: 0.5 }));
+  l.solids = [defSolid("#ff8c1a"), defSolid("#1e5ac8")];
+  updateButtons(); draw(); commit();
+  setStatus("Layer reset (content kept).");
+});
+
+// presets : tout le réglage (calques, réaction, aléatoire) sauvegardé sous un nom
+const PRESET_KEY = "mapping-studio-presets";
+function readPresets() { try { return JSON.parse(localStorage.getItem(PRESET_KEY) || "{}"); } catch (e) { return {}; } }
+function renderPresets(selected) {
+  const sel = $("presetList"), all = readPresets();
+  sel.innerHTML = "";
+  Object.keys(all).sort().forEach(n => { const o = document.createElement("option"); o.value = n; o.textContent = n; sel.appendChild(o); });
+  if (selected && all[selected]) sel.value = selected;
+}
+$("bPresetSave").addEventListener("click", () => {
+  const name = $("presetName").value.trim();
+  if (!name) { setStatus("Enter a preset name."); return; }
+  const all = readPresets();
+  all[name] = { layers: JSON.parse(JSON.stringify(state.layers)), react: state.react, gain: state.gain,
+                fadeT: state.fadeT, everyT: state.everyT, auto: state.auto };
+  localStorage.setItem(PRESET_KEY, JSON.stringify(all));
+  renderPresets(name);
+  setStatus("Preset « " + name + " » saved.");
+});
+$("bPresetLoad").addEventListener("click", () => {
+  const name = $("presetList").value;
+  const pr = readPresets()[name];
+  if (!pr) { setStatus("Choose a preset from the list."); return; }
+  state.layers = JSON.parse(JSON.stringify(pr.layers));
+  state.sel = 0;
+  ["react", "gain", "fadeT", "everyT", "auto"].forEach(k => { if (pr[k] !== undefined) state[k] = pr[k]; });
+  normalizeLayers();
+  $("cAuto").checked = !!state.auto;
+  $("cAuto").dispatchEvent(new Event("change"));   // relance ou arrête l'aléatoire automatique
+  updateButtons(); draw(); commit();
+  setStatus("Preset « " + name + " » loaded.");
+});
+$("bPresetDel").addEventListener("click", () => {
+  const name = $("presetList").value;
+  const all = readPresets();
+  if (!all[name]) return;
+  delete all[name];
+  localStorage.setItem(PRESET_KEY, JSON.stringify(all));
+  renderPresets();
+  setStatus("Preset deleted.");
+});
+renderPresets();
+
+// flèches du clavier : déplace le point sélectionné (Maj = grand pas, Suppr = efface)
+window.addEventListener("keydown", e => {
+  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+  if (penOn || selPt < 0 || selPt >= M().points.length) return;
+  const p = M().points[selPt];
+  const d = e.shiftKey ? 0.02 : 0.004;
+  if (e.key === "Delete") { M().points.splice(selPt, 1); if (M().tangents) M().tangents.splice(selPt, 1); selPt = -1; draw(); commit(); e.preventDefault(); return; }
+  const moves = { ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d] };
+  const m = moves[e.key];
+  if (!m) return;
+  p[0] = Math.min(Math.max(p[0] + m[0], 0), 1);
+  p[1] = Math.min(Math.max(p[1] + m[1], 0), 1);
+  e.preventDefault(); draw(); commit();
+});
+
+// masques du calque : liste, ajout, suppression
+function renderMasks() {
+  const box = $("masks");
+  box.innerHTML = "";
+  L().masks.forEach((m, i) => {
+    const b = document.createElement("button");
+    b.textContent = "Mask " + (i + 1) + (m.invert ? " (inverted)" : "");
+    if (i === maskSel) b.classList.add("on");
+    b.addEventListener("click", () => { maskSel = i; selPt = -1; updateButtons(); draw(); });
+    box.appendChild(b);
+  });
+}
+$("bAddM").addEventListener("click", () => {
+  if (L().masks.length >= MAX_MASKS) { setStatus("Maximum " + MAX_MASKS + " masks per layer."); return; }
+  L().masks.push(newMask());
+  maskSel = L().masks.length - 1; selPt = -1;
+  updateButtons(); draw(); commit();
+});
+$("bDelM").addEventListener("click", () => {
+  if (L().masks.length <= 1) { setStatus("At least one mask must be kept (you can clear it)."); return; }
+  L().masks.splice(maskSel, 1);
+  maskSel = Math.max(0, maskSel - 1); selPt = -1;
+  updateButtons(); draw(); commit();
+});
+
+// raccourcis dans le dock
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" && e.target.type === "text") return;
+  if (e.key.toLowerCase() === "p") { penOn = !penOn; updateButtons(); draw(); }
+  if (e.key === "Backspace") { M().points.pop(); trimTangents(); draw(); commit(); }
+  if (e.key.toLowerCase() === "i") { M().invert = !M().invert; updateButtons(); commit(); }
+});
+
+function showTab(t) {
+  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
+  document.querySelectorAll(".tp").forEach(p => p.classList.toggle("on", p.dataset.tab === t));
+  localStorage.setItem("mapping-studio-tab", t);
+  if (t === "mapping") fit();   // l'éditeur doit être visible pour connaître sa taille
+}
+document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
+showTab(localStorage.getItem("mapping-studio-tab") || "calques");
+
+// ------------------------------------------------------------ scènes (timeline)
+if (!Array.isArray(state.scenes)) state.scenes = [];
+if (state.tlLoop == null) state.tlLoop = true;
+let tlSel = 0;
+function snapLayers() {
+  const o = {};
+  state.layers.forEach(l => { o[l.id] = JSON.parse(JSON.stringify({ on: l.on !== false, opacity: l.opacity == null ? 1 : l.opacity, corners: l.corners, masks: l.masks, slots: l.slots, solids: l.solids })); });
+  return o;
+}
+function applySnap(snap) {
+  state.layers.forEach(l => {
+    const s = snap[l.id];
+    if (!s) return;
+    const c = JSON.parse(JSON.stringify(s));
+    l.on = c.on; l.opacity = c.opacity; l.corners = c.corners;
+    if (c.masks) l.masks = c.masks;
+    if (c.slots) l.slots = c.slots;
+    if (c.solids) l.solids = c.solids;
+  });
+}
+function updateTlFields() {
+  const s = state.scenes[tlSel];
+  $("tlDur").value = s ? s.dur : 4;
+  $("tlFade").value = s ? s.fade : 1;
+  $("tlDur").disabled = $("tlFade").disabled = !s;
+  $("tlState").textContent = state.tlCmd && state.tlCmd.type === "play" ? "Playing" : "Stopped";
+  $("tlLoop").checked = state.tlLoop !== false;
+}
+function renderScenes() {
+  const box = $("tlList");
+  box.innerHTML = "";
+  state.scenes.forEach((s, i) => {
+    const b = document.createElement("button");
+    b.textContent = (i + 1) + ". " + (s.name || "Scene") + " · " + s.dur + " s";
+    b.title = "Fade " + s.fade + " s";
+    b.style.flex = Math.max(0.5, s.dur) + " 1 0";
+    b.style.minWidth = "0"; b.style.overflow = "hidden"; b.style.textOverflow = "ellipsis"; b.style.whiteSpace = "nowrap";
+    if (i === tlSel) b.classList.add("on");
+    b.addEventListener("click", () => { tlSel = i; applySnap(s.snap); renderScenes(); draw(); commit(); });
+    box.appendChild(b);
+  });
+  if (!state.scenes.length) box.innerHTML = '<span class="note">No scene yet: arrange your layers, then “+ Scene”.</span>';
+  updateTlFields();
+}
+$("bTlAdd").addEventListener("click", () => {
+  state.scenes.push({ name: "Scene " + (state.scenes.length + 1), dur: 4, fade: 1, snap: snapLayers() });
+  tlSel = state.scenes.length - 1;
+  renderScenes(); commit();
+});
+$("bTlDel").addEventListener("click", () => {
+  if (!state.scenes[tlSel]) return;
+  state.scenes.splice(tlSel, 1);
+  tlSel = Math.max(0, tlSel - 1);
+  renderScenes(); commit();
+});
+$("tlDur").addEventListener("input", e => { const s = state.scenes[tlSel]; if (s) { s.dur = Math.max(0.5, +e.target.value || 0.5); renderScenes(); commit(); } });
+$("tlFade").addEventListener("input", e => { const s = state.scenes[tlSel]; if (s) { s.fade = Math.max(0, +e.target.value || 0); commit(); } });
+$("tlLoop").addEventListener("change", e => { state.tlLoop = e.target.checked; commit(); });
+$("bTlPlay").addEventListener("click", () => {
+  if (!state.scenes.length) return;
+  state.tlCmd = { type: "play", n: Date.now() };
+  updateTlFields(); commit();
+});
+$("bTlStop").addEventListener("click", () => {
+  state.tlCmd = { type: "stop", n: Date.now() };
+  updateTlFields(); commit();
+});
+renderScenes();
+// tête de lecture : suit la lecture du panneau (la sortie démarre au même moment)
+let tlHeadKey = null, tlHeadT0 = 0;
+function tickHead() {
+  const head = $("tlHead"), sc = state.scenes || [];
+  const playing = !!(state.tlCmd && state.tlCmd.type === "play" && sc.length);
+  let p = 0;
+  if (playing) {
+    if (tlHeadKey !== state.tlCmd.n) { tlHeadKey = state.tlCmd.n; tlHeadT0 = performance.now(); }
+    const total = sc.reduce((a, s) => a + Math.max(0.5, s.dur), 0);
+    let t = (performance.now() - tlHeadT0) / 1000;
+    t = state.tlLoop !== false ? t % total : Math.min(t, total);
+    p = total ? t / total : 0;
+  }
+  head.style.display = playing ? "block" : "none";
+  head.style.left = (p * 100) + "%";
+  requestAnimationFrame(tickHead);
+}
+// sections repliables : chaque titre h2 ouvre une section qui va jusqu'au titre suivant (état mémorisé)
+function makeFoldable() {
+  document.querySelectorAll("h2").forEach(h => {
+    const parent = h.parentElement;
+    const d = document.createElement("details");
+    d.className = "fold";
+    const key = "mapping-fold-" + h.textContent.trim();
+    const saved = localStorage.getItem(key);
+    d.open = saved === null ? true : saved === "1";
+    const sm = document.createElement("summary"); sm.textContent = h.textContent.trim();
+    d.appendChild(sm);
+    parent.insertBefore(d, h);
+    h.remove();
+    let n = d.nextElementSibling;
+    while (n && n.tagName !== "H2" && n.tagName !== "DETAILS") { const next = n.nextElementSibling; d.appendChild(n); n = next; }
+    d.addEventListener("toggle", () => { try { localStorage.setItem(key, d.open ? "1" : "0"); } catch (e) {} });
+  });
+}
+makeFoldable();
+tickHead();
+fit();
+updateButtons();
+commit();   // la sortie reçoit l'état dès l'ouverture du panneau
+</script>
+</body>
+</html>

@@ -1,0 +1,996 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mapping Studio - Output</title>
+<style>
+  html, body { margin:0; height:100%; overflow:hidden; background:transparent; }
+  canvas.lay { position:fixed; left:0; top:0; width:100vw; height:100vh; display:block; }
+</style>
+</head>
+<body>
+<audio id="music" loop hidden></audio>
+<script>
+"use strict";
+const KEY = "mapping-studio-v1";
+const MAX_PTS = 160;   // points du contour après découpage des courbes
+const state = { layers: [], sel: 0, music: "", musicVer: null, react: false, gain: 0.5, fadeT: 10, cmd: null };
+try { Object.assign(state, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) {}
+let lastCmd = state.cmd ? state.cmd.n : null;
+
+// ------------------------------------------------------------ géométrie (identique à la version C++ testée)
+function squareToQuad(q) {
+  const [[x0,y0],[x1,y1],[x2,y2],[x3,y3]] = q;
+  const dx1 = x1-x2, dx2 = x3-x2, dx3 = x0-x1+x2-x3;
+  const dy1 = y1-y2, dy2 = y3-y2, dy3 = y0-y1+y2-y3;
+  let g = 0, h = 0;
+  if (!(dx3 === 0 && dy3 === 0)) {
+    const det = dx1*dy2 - dx2*dy1;
+    if (Math.abs(det) > 1e-12) { g = (dx3*dy2 - dx2*dy3)/det; h = (dx1*dy3 - dx3*dy1)/det; }
+  }
+  return [
+    [x1-x0+g*x1, x3-x0+h*x3, x0],
+    [y1-y0+g*y1, y3-y0+h*y3, y0],
+    [g, h, 1],
+  ];
+}
+function invert3(m) {
+  const det = m[0][0]*(m[1][1]*m[2][2]-m[1][2]*m[2][1]) - m[0][1]*(m[1][0]*m[2][2]-m[1][2]*m[2][0]) + m[0][2]*(m[1][0]*m[2][1]-m[1][1]*m[2][0]);
+  if (Math.abs(det) < 1e-18) return [[1,0,0],[0,1,0],[0,0,1]];
+  const i = 1/det;
+  return [
+    [ (m[1][1]*m[2][2]-m[1][2]*m[2][1])*i, (m[0][2]*m[2][1]-m[0][1]*m[2][2])*i, (m[0][1]*m[1][2]-m[0][2]*m[1][1])*i ],
+    [ (m[1][2]*m[2][0]-m[1][0]*m[2][2])*i, (m[0][0]*m[2][2]-m[0][2]*m[2][0])*i, (m[0][2]*m[1][0]-m[0][0]*m[1][2])*i ],
+    [ (m[1][0]*m[2][1]-m[1][1]*m[2][0])*i, (m[0][1]*m[2][0]-m[0][0]*m[2][1])*i, (m[0][0]*m[1][1]-m[0][1]*m[1][0])*i ],
+  ];
+}
+
+
+// ------------------------------------------------------------ WebGL 2 (un contexte par calque)
+const VS = `#version 300 es
+in vec2 aPos;
+void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`;
+const FS = `#version 300 es
+precision highp float;
+uniform sampler2D tex;
+uniform mat3 invH;
+uniform vec2 res;
+uniform int hasTex;
+uniform int pcount;
+uniform int inv;
+uniform vec2 pts[${MAX_PTS}];
+uniform float pulse;
+uniform int fxs[4];
+uniform float amts[4];
+uniform float angs[4];
+uniform float solAng[2];
+uniform int solFx[2];
+uniform float prms[4];
+uniform vec3 solCol[2];
+uniform int solTex[2];
+uniform float solAmt[2];
+uniform float solScale[2];
+uniform float solSpd[2];
+uniform float solHue[2];
+uniform int solMode[2];
+uniform float time;
+uniform float opa;
+uniform float strokeW;
+uniform vec3 strokeCol;
+uniform sampler2D maskTex;
+uniform sampler2D strokeTex;
+uniform int hasMask;
+out vec4 outColor;
+
+bool inside(vec2 p) {
+  bool r = false;
+  int j = pcount - 1;
+  for (int i = 0; i < ${MAX_PTS}; i++) {
+    if (i >= pcount) break;
+    vec2 a = pts[i]; vec2 b = pts[j];
+    if (((a.y > p.y) != (b.y > p.y)) && (p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x)) r = !r;
+    j = i;
+  }
+  return r;
+}
+vec3 satc(vec3 c, float s) {
+  float l = dot(c, vec3(0.299, 0.587, 0.114));
+  return mix(vec3(l), c, s);
+}
+float rnd(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+
+// rotation de teinte (même formule que CSS hue-rotate)
+vec3 hueRot(vec3 c, float a) {
+  float cs = cos(a), sn = sin(a);
+  return vec3(
+    dot(c, vec3(0.213+cs*0.787-sn*0.213, 0.715-cs*0.715-sn*0.715, 0.072-cs*0.072+sn*0.928)),
+    dot(c, vec3(0.213-cs*0.213+sn*0.143, 0.715+cs*0.285+sn*0.140, 0.072-cs*0.072-sn*0.283)),
+    dot(c, vec3(0.213-cs*0.213-sn*0.787, 0.715-cs*0.715+sn*0.715, 0.072+cs*0.928+sn*0.072)));
+}
+// modificateurs de texture : 0 aucune, 1 bruit, 2 rayures, 3 damier, 4 points
+float pat(int k, vec2 t, float sc, float tm, float an) {
+  float s = mix(2.0, 24.0, clamp(sc, 0.0, 1.0));
+  if (k == 1) return rnd(floor(t * s * 8.0) + floor(tm * 10.0));
+  if (k == 2) return step(0.5, fract(dot(t, vec2(cos(an), sin(an))) * s + tm));   // rayures : direction réglable
+  if (k == 3) return mod(floor(t.x * s) + floor(t.y * s), 2.0);
+  if (k == 4) {   // points : dérivent doucement et grossissent / rétrécissent, chacun à son rythme
+    vec2 cell = floor(t * s);
+    vec2 g = fract(t * s + vec2(sin(tm * 0.7), cos(tm * 0.5)) * 0.25) - 0.5;
+    float r = 0.32 * (0.55 + 0.45 * sin(tm * 1.3 + rnd(cell) * 6.2831853));
+    return step(length(g), r);
+  }
+  if (k == 5) return fract(t.x + tm * 0.1);                                          // dégradé
+  if (k == 6) return clamp(1.0 - length(t - 0.5) * 1.6, 0.0, 1.0);                   // dégradé radial
+  if (k == 7) return 0.5 + 0.5 * sin((t.x + 0.15 * sin(t.y * 6.0)) * s * 3.1416 + tm * 3.0);   // vagues
+  if (k == 8) return step(0.5, fract(length(t - 0.5) * s + tm * 0.3));               // anneaux
+  if (k == 9) return (sin(t.x * s) + sin(t.y * s) + sin((t.x + t.y) * s * 0.5 + tm * 2.0) + 3.0) / 6.0;   // plasma
+  if (k == 10) {                                                                     // cellules
+    vec2 g = t * s; vec2 ci = floor(g); float md = 1.0;
+    for (int y = -1; y <= 1; y++)
+      for (int x = -1; x <= 1; x++) {
+        vec2 cc = ci + vec2(float(x), float(y));
+        vec2 q = cc + vec2(rnd(cc), rnd(cc + 7.1)) * 0.8 + 0.1 + 0.1 * sin(tm + 6.2832 * rnd(cc));
+        md = min(md, length(g - q));
+      }
+    return smoothstep(0.1, 0.45, md);
+  }
+  if (k == 11) return step(0.5, fract((t.x + t.y) * s * 0.5 + tm * 0.5));            // diagonales
+  if (k == 12) return max(step(0.92, fract(t.x * s)), step(0.92, fract(t.y * s)));    // quadrillage
+  return 1.0;
+}
+// motifs écrits par l'utilisateur (solide, motif 13) : on ne les inclut que si le code compile
+float userSol0(vec2 t, float sc, float tm) {
+__USER0__
+  return 0.0;
+}
+float userSol1(vec2 t, float sc, float tm) {
+__USER1__
+  return 0.0;
+}
+float userSol(int i, vec2 t, float sc, float tm) { return i == 0 ? userSol0(t, sc, tm) : userSol1(t, sc, tm); }
+
+// distance (en pixels) au contour le plus proche ; p est en pixels
+float edgeDist(vec2 p) {
+  float d = 1e9;
+  int j = pcount - 1;
+  for (int i = 0; i < ${MAX_PTS}; i++) {
+    if (i >= pcount) break;
+    vec2 a = pts[i] * res; vec2 b = pts[j] * res;
+    vec2 ab = b - a;
+    float h = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+    d = min(d, length(p - a - ab * h));
+    j = i;
+  }
+  return d;
+}
+// effets de couleur appliqués aux solides (les effets qui déforment l'image ne s'appliquent pas aux solides)
+vec4 fxColor(vec4 c, vec2 t, int f, float a, float p, int i) {
+  if (f == 1) { vec3 g = satc(c.rgb, 1.0 - clamp(a, 0.0, 1.0)); c.rgb = mix(g, g * vec3(1.12, 0.96, 0.78), p); }
+  if (f == 2) { c.rgb = satc(c.rgb, 1.0 + a * 1.5); c.rgb = (c.rgb - 0.5) * (1.0 + p * 0.6) + 0.5; }
+  if (f == 6) { float m = step(p, dot(c.rgb, vec3(0.299, 0.587, 0.114))); c.rgb = mix(c.rgb, mix(c.rgb, 1.0 - c.rgb, m), clamp(a, 0.0, 1.0)); }
+  if (f == 7) {
+    float cd = dot(gl_FragCoord.xy, vec2(-sin(angs[i]), cos(angs[i])));
+    c.rgb *= 1.0 - clamp(a, 0.0, 1.0) * 0.5 * step(0.5, fract(cd / mix(2.0, 12.0, p)));
+  }
+  if (f == 8) { float r = mix(0.15, 0.8, p); float d = length(t - 0.5) * 1.414; c.rgb *= 1.0 - clamp(a, 0.0, 1.0) * smoothstep(r, r + 0.5, d); }
+  if (f == 9) { float sz = mix(1.0, 6.0, p); float n = rnd(floor(gl_FragCoord.xy / sz) + floor(time * 30.0)); c.rgb += (n - 0.5) * a * 0.3; }
+  if (f == 12) { float lv = mix(8.0, 2.0, p); c.rgb = mix(c.rgb, floor(c.rgb * lv + 0.5) / lv, clamp(a, 0.0, 1.0)); }
+  if (f == 13) { float g = dot(c.rgb, vec3(0.299, 0.587, 0.114)); vec3 sp = g * vec3(1.07, 0.74 + p * 0.1, 0.43 + p * 0.2); c.rgb = mix(c.rgb, sp, clamp(a, 0.0, 1.0)); }
+  if (f == 17) { c.rgb = mix(c.rgb, vec3(1.0), clamp(a, 0.0, 1.0) * (0.3 + 0.6 * p)); }
+  return c;
+}
+void main() {
+  vec2 uv = vec2(gl_FragCoord.x / res.x, 1.0 - gl_FragCoord.y / res.y);
+  // contours de tous les masques (déjà dessinés), puis zone visible = union des masques
+  vec4 st = texture(strokeTex, uv);
+  if (st.a > 0.0) { outColor = vec4(st.rgb, st.a * opa); return; }
+  float mk = hasMask == 1 ? texture(maskTex, uv).a : 1.0;
+  if (mk <= 0.0) { outColor = vec4(0.0); return; }
+  vec3 q = invH * vec3(uv, 1.0);
+  vec2 t = q.xy / q.z;
+  if (t.x < 0.0 || t.x > 1.0 || t.y < 0.0 || t.y > 1.0) { outColor = vec4(0.0); return; }
+
+  // 1) déformations de la coordonnée
+  vec2 shift = vec2(0.0);
+  for (int i = 0; i < 4; i++) {
+    int f = fxs[i]; float a = clamp(amts[i], 0.0, 1.5); float p = clamp(prms[i], 0.0, 1.0);
+    if (f == 3) {
+      vec2 sd = vec2(cos(angs[i]), sin(angs[i])), nr = vec2(-sin(angs[i]), cos(angs[i]));
+      t += sd * sin(dot(t, nr) * 25.0 + time * mix(0.5, 6.0, p)) * a * 0.02;
+    }
+    if (f == 4) {
+      float n = mix(160.0, 12.0, clamp(a, 0.0, 1.0));
+      vec2 grid = vec2(n, n * mix(0.5, 2.0, p));
+      t = (floor(t * grid) + 0.5) / grid;
+    }
+    if (f == 5) {
+      shift += a * 0.012 * vec2(cos(angs[i]), sin(angs[i]));
+    }
+  }
+
+  // 2) échantillonnage (vide si aucune image)
+  vec4 c;
+  if (hasTex == 0) c = vec4(0.0);
+  else if (length(shift) > 0.0)
+    c = vec4(texture(tex, t + shift).r, texture(tex, t).g, texture(tex, t - shift).b, texture(tex, t).a);
+  else
+    c = texture(tex, t);
+
+  // 3) effets de couleur et d'image
+  for (int i = 0; i < 4; i++) {
+    int f = fxs[i]; float a = clamp(amts[i], 0.0, 1.5); float p = clamp(prms[i], 0.0, 1.0);
+    if (f == 1) {
+      vec3 g = satc(c.rgb, 1.0 - clamp(a, 0.0, 1.0));
+      c.rgb = mix(g, g * vec3(1.12, 0.96, 0.78), p);
+    }
+    if (f == 2) {
+      c.rgb = satc(c.rgb, 1.0 + a * 1.5);
+      c.rgb = (c.rgb - 0.5) * (1.0 + p * 0.6) + 0.5;
+    }
+    if (f == 6) {
+      float m = step(p, dot(c.rgb, vec3(0.299, 0.587, 0.114)));
+      c.rgb = mix(c.rgb, mix(c.rgb, 1.0 - c.rgb, m), clamp(a, 0.0, 1.0));
+    }
+    if (f == 7) {
+      float pitch = mix(2.0, 12.0, p);
+      float cd = dot(gl_FragCoord.xy, vec2(-sin(angs[i]), cos(angs[i])));
+      c.rgb *= 1.0 - clamp(a, 0.0, 1.0) * 0.5 * step(0.5, fract(cd / pitch));
+    }
+    if (f == 8) {
+      float r = mix(0.15, 0.8, p);
+      float d = length(t - 0.5) * 1.414;
+      c.rgb *= 1.0 - clamp(a, 0.0, 1.0) * smoothstep(r, r + 0.5, d);
+    }
+    if (f == 9) {
+      float sz = mix(1.0, 6.0, p);
+      float n = rnd(floor(gl_FragCoord.xy / sz) + floor(time * 30.0));
+      c.rgb += (n - 0.5) * a * 0.3;
+    }
+    // nouveaux effets (codes 10 à 18) ; les accès à la texture passent par textureLod (pas de dérivées en flux non uniforme)
+    if (f == 10) {   // miroir : replie l'image le long de l'axe choisi
+      vec2 sd = vec2(cos(angs[i]), sin(angs[i]));
+      vec2 m = t - sd * 2.0 * min(dot(t - 0.5, sd), 0.0);
+      c = mix(c, textureLod(tex, m, 0.0), clamp(a, 0.0, 1.0));
+    }
+    if (f == 11) {   // glitch : bandes horizontales décalées au hasard
+      float rows = mix(8.0, 40.0, p);
+      vec2 sd = vec2(cos(angs[i]), sin(angs[i])), nr = vec2(-sin(angs[i]), cos(angs[i]));
+      float band = floor(dot(t, nr) * rows);
+      float tick = floor(time * mix(3.0, 12.0, p));
+      if (rnd(vec2(band, tick)) < clamp(a, 0.0, 1.0) * 0.5) {
+        float off = (rnd(vec2(tick, band)) - 0.5) * 0.25 * clamp(a, 0.0, 1.0);
+        c = textureLod(tex, fract(t + sd * off), 0.0);
+      }
+    }
+    if (f == 12) {   // posterisation : moins de niveaux de couleur
+      float lv = mix(8.0, 2.0, p);
+      c.rgb = mix(c.rgb, floor(c.rgb * lv + 0.5) / lv, clamp(a, 0.0, 1.0));
+    }
+    if (f == 13) {   // sépia
+      float g = dot(c.rgb, vec3(0.299, 0.587, 0.114));
+      vec3 sp = g * vec3(1.07, 0.74 + p * 0.1, 0.43 + p * 0.2);
+      c.rgb = mix(c.rgb, sp, clamp(a, 0.0, 1.0));
+    }
+    if (f == 14) {   // flou : moyenne de 9 échantillons autour du pixel
+      float r = clamp(a, 0.0, 1.0) * mix(0.002, 0.012, p);
+      vec4 acc = vec4(0.0);
+      for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++)
+          acc += textureLod(tex, t + vec2(float(dx), float(dy)) * r, 0.0);
+      c = acc / 9.0;
+    }
+    if (f == 15) {   // contours : détection de bords sur la luminance
+      float e = 0.002;
+      float lL = dot(textureLod(tex, t + vec2(-e, 0.0), 0.0).rgb, vec3(0.299, 0.587, 0.114));
+      float lR = dot(textureLod(tex, t + vec2(e, 0.0), 0.0).rgb, vec3(0.299, 0.587, 0.114));
+      float lU = dot(textureLod(tex, t + vec2(0.0, -e), 0.0).rgb, vec3(0.299, 0.587, 0.114));
+      float lD = dot(textureLod(tex, t + vec2(0.0, e), 0.0).rgb, vec3(0.299, 0.587, 0.114));
+      float edge = length(vec2(lR - lL, lD - lU)) * (1.0 + p * 3.0);
+      c.rgb = mix(c.rgb, vec3(edge), clamp(a, 0.0, 1.0));
+    }
+    if (f == 16) {   // lueur : les zones claires débordent autour d'elles
+      float r = mix(0.006, 0.03, p);
+      vec3 bl = (textureLod(tex, t + vec2(r, 0.0), 0.0).rgb + textureLod(tex, t - vec2(r, 0.0), 0.0).rgb
+               + textureLod(tex, t + vec2(0.0, r), 0.0).rgb + textureLod(tex, t - vec2(0.0, r), 0.0).rgb) * 0.25;
+      c.rgb += max(bl - 0.5, 0.0) * clamp(a, 0.0, 1.0) * 1.5;
+    }
+    if (f == 17) {   // flash : éclaircit l'image ; la réaction à une bande le fait pulser
+      c.rgb = mix(c.rgb, vec3(1.0), clamp(a, 0.0, 1.0) * (0.3 + 0.6 * p));
+    }
+    if (f == 18) {   // zoom pulsant : l'image grossit et rétrécit en boucle
+      float z = 1.0 - clamp(a, 0.0, 1.0) * 0.3 * (0.5 + 0.5 * sin(time * mix(0.5, 6.0, p)));
+      c = textureLod(tex, (t - 0.5) * z + 0.5, 0.0);
+    }
+  }
+
+  // 4) solides de couleur (couleur + modificateurs de texture et de teinte)
+  for (int i = 0; i < 2; i++) {
+    float a = clamp(solAmt[i], 0.0, 1.0);
+    if (a <= 0.0) continue;
+    vec3 col = solCol[i];
+    if (solHue[i] > 0.0) col = hueRot(col, time * solHue[i]);
+    float pt = solTex[i] == 13 ? userSol(i, t, solScale[i], time * solSpd[i]) : pat(solTex[i], t, solScale[i], time * solSpd[i], solAng[i]);
+    vec3 sc = col * pt;
+    if (solFx[i] == 1) {   // le solide reçoit les effets de couleur du calque
+      vec4 sx = vec4(sc, 1.0);
+      for (int j = 0; j < 4; j++) sx = fxColor(sx, t, fxs[j], clamp(amts[j], 0.0, 1.5), clamp(prms[j], 0.0, 1.0), j);
+      sc = sx.rgb;
+    }
+    if (solMode[i] == 1) c.rgb = mix(c.rgb, c.rgb * sc, a);
+    // couleur pondérée par l'opacité de la base : sur une zone vide, le solide garde sa couleur au lieu de noircir
+    else if (solMode[i] == 2) { vec3 r = 1.0 - (1.0 - c.rgb) * (1.0 - sc); float na = max(c.a, a); c.rgb = (c.rgb * c.a * (1.0 - a) + r * a) / max(na, 1e-4); c.a = na; }
+    else { float na = max(c.a, a); c.rgb = (c.rgb * c.a * (1.0 - a) + sc * a) / max(na, 1e-4); c.a = na; }
+  }
+
+  c.rgb *= pulse;
+  c.a *= opa * mk;
+  outColor = c;
+}`;
+
+function compile(gl, type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+const UNAMES = ["tex","invH","res","hasTex","pcount","inv","pts","pulse","fxs","amts","angs","solAng","solFx","prms","solCol","solTex","solAmt","solScale","solSpd","solHue","solMode","time","opa","strokeW","strokeCol","maskTex","strokeTex","hasMask"];
+
+// ------------------------------------------------------------ fichiers stockés par le dock (IndexedDB)
+function idbOpen() {
+  return new Promise((resolve, reject) => {
+    const r = indexedDB.open("mapping-studio", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("files");
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+}
+async function getFile(key) {
+  const db = await idbOpen();
+  return new Promise((resolve, reject) => {
+    const req = db.transaction("files", "readonly").objectStore("files").get(key);
+    req.onsuccess = () => { db.close(); resolve(req.result || null); };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+// ------------------------------------------------------------ audio (une seule musique pour tous les calques)
+const music = document.getElementById("music");
+let actx = null, analyser = null, td = null, musicSrc = null, level = 0;
+let musicUrl = null, musicVerApplied = null;
+function ensureAudio() {
+  if (actx) return;
+  actx = new (window.AudioContext || window.webkitAudioContext)();
+  analyser = actx.createAnalyser();
+  analyser.fftSize = 1024;
+  td = new Float32Array(analyser.fftSize);
+}
+function attachMusic() {
+  ensureAudio();
+  if (!musicSrc) {
+    musicSrc = actx.createMediaElementSource(music);
+    musicSrc.connect(actx.destination);   // le son part vers le mix OBS
+    musicSrc.connect(analyser);           // et sert à mesurer le niveau
+  }
+}
+function readLevel() {
+  if (!analyser || !state.react) return 0;
+  analyser.getFloatTimeDomainData(td);
+  let s = 0;
+  for (let i = 0; i < td.length; i++) s += td[i] * td[i];
+  const rms = Math.sqrt(s / td.length);
+  level = level * 0.85 + Math.min(rms * 4, 1) * 0.15;
+  return level;
+}
+// analyse par bandes : [global, graves, médiums, aigus], lissée (attaque rapide, retombée lente)
+let freqBuf = null;
+const bandSm = [0, 0, 0, 0];
+function readBands() {
+  const out = [0, 0, 0, 0];
+  out[0] = readLevel();
+  if (!analyser || !state.react) return out;
+  if (!freqBuf) freqBuf = new Uint8Array(analyser.frequencyBinCount);
+  analyser.getByteFrequencyData(freqBuf);
+  const hz = actx.sampleRate / analyser.fftSize;
+  const avg = (lo, hi) => {
+    const a = Math.max(1, Math.floor(lo / hz)), b = Math.min(freqBuf.length - 1, Math.ceil(hi / hz));
+    let s = 0, n = 0;
+    for (let i = a; i <= b; i++) { s += freqBuf[i]; n++; }
+    return n ? s / n / 255 : 0;
+  };
+  out[1] = avg(20, 150); out[2] = avg(150, 2000); out[3] = avg(2000, 12000);
+  for (let i = 1; i < 4; i++) {
+    const r = out[i];
+    bandSm[i] = r > bandSm[i] ? bandSm[i] + (r - bandSm[i]) * 0.6 : bandSm[i] + (r - bandSm[i]) * 0.15;
+    out[i] = bandSm[i];
+  }
+  return out;
+}
+async function applyMusic() {
+  if (state.musicVer === musicVerApplied) return;
+  musicVerApplied = state.musicVer;
+  if (musicUrl) URL.revokeObjectURL(musicUrl);
+  let f = null;
+  try { f = await getFile("music"); } catch (e) {}
+  if (!f) return;
+  musicUrl = URL.createObjectURL(f);
+  music.src = musicUrl;
+}
+
+// ------------------------------------------------------------ grille de calibrage (par défaut quand un calque est vide)
+function drawGridRef(x) {
+  const W = x.canvas.width, H = x.canvas.height, step = 80;
+  x.clearRect(0, 0, W, H);
+  x.strokeStyle = "rgba(255,140,26,0.35)"; x.lineWidth = 2;
+  for (let gx = 0; gx <= W; gx += step) { x.beginPath(); x.moveTo(gx, 0); x.lineTo(gx, H); x.stroke(); }
+  for (let gy = 0; gy <= H; gy += step) { x.beginPath(); x.moveTo(0, gy); x.lineTo(W, gy); x.stroke(); }
+  x.strokeStyle = "rgba(255,140,26,0.9)"; x.lineWidth = 4;
+  x.strokeRect(2, 2, W - 4, H - 4);
+  x.beginPath(); x.moveTo(W / 2, 0); x.lineTo(W / 2, H); x.moveTo(0, H / 2); x.lineTo(W, H / 2); x.stroke();
+  x.setLineDash([12, 10]); x.lineWidth = 2; x.strokeStyle = "rgba(255,140,26,0.6)";
+  x.beginPath(); x.moveTo(0, 0); x.lineTo(W, H); x.moveTo(W, 0); x.lineTo(0, H); x.stroke(); x.setLineDash([]);
+  x.strokeStyle = "rgba(255,140,26,0.9)"; x.lineWidth = 3;
+  x.beginPath(); x.arc(W / 2, H / 2, 120, 0, Math.PI * 2); x.stroke();
+  x.fillStyle = "#FF8C1A"; x.font = "bold 44px Arial"; x.textBaseline = "top";
+  x.textAlign = "left";  x.fillText("1", 24, 20);
+  x.textAlign = "right"; x.fillText("2", W - 24, 20);
+  x.textBaseline = "bottom";
+  x.textAlign = "right"; x.fillText("3", W - 24, H - 16);
+  x.textAlign = "left";  x.fillText("4", 24, H - 16);
+}
+
+// masque : points -> contour. Si "courbe" est active, chaque segment devient une courbe de Bézier
+// dont les poignées sont calculées automatiquement à partir des points voisins (Catmull-Rom).
+function flattenMask(l) {
+  const P = l.points || [];
+  const n = Math.min(P.length, 32), CAP = 160;
+  if (n < 3 || !l.curve) return P.slice(0, n);
+  const K = Math.max(2, Math.min(12, Math.floor(CAP / n)));
+  // tangente d'un point : réglée à la main, ou calculée à partir des voisins (lisse)
+  const T = i => {
+    const t = (l.tangents || [])[i];
+    if (t) return t;
+    const a = P[(i - 1 + n) % n], b = P[(i + 1) % n];
+    return [(b[0] - a[0]) / 6, (b[1] - a[1]) / 6];
+  };
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const p1 = P[i], p2 = P[j], t1 = T(i), t2 = T(j);
+    const c1 = [p1[0] + t1[0], p1[1] + t1[1]];
+    const c2 = [p2[0] - t2[0], p2[1] - t2[1]];
+    for (let k = 0; k < K; k++) {
+      const t = k / K, u = 1 - t;
+      const b0 = u * u * u, b1 = 3 * u * u * t, b2 = 3 * u * t * t, b3 = t * t * t;
+      out.push([b0 * p1[0] + b1 * c1[0] + b2 * c2[0] + b3 * p2[0], b0 * p1[1] + b1 * c1[1] + b2 * c2[1] + b3 * p2[1]]);
+    }
+  }
+  return out.slice(0, CAP);
+}
+
+function hexToRgb(hex) {
+  const h = hex.replace("#", "");
+  return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+}
+function rgbToHsv(c) {
+  const mx = Math.max(...c), mn = Math.min(...c), d = mx - mn;
+  let h = 0;
+  if (d > 0) {
+    if (mx === c[0]) h = ((c[1] - c[2]) / d) % 6;
+    else if (mx === c[1]) h = (c[2] - c[0]) / d + 2;
+    else h = (c[0] - c[1]) / d + 4;
+    h = (h / 6 + 1) % 1;
+  }
+  return [h, mx > 0 ? d / mx : 0, mx];
+}
+// chemin 2D d'un masque, en pixels de la texture
+function pathOf(m, W, H) {
+  const poly = flattenMask(m), p = new Path2D();
+  poly.forEach((q, i) => { const x = q[0] * W, y = q[1] * H; if (i) p.lineTo(x, y); else p.moveTo(x, y); });
+  p.closePath();
+  return p;
+}
+// zone visible = union des masques ; un masque inversé garde tout sauf sa forme
+function paintMasks(ctx, masks, W, H) {
+  ctx.clearRect(0, 0, W, H);
+  const tmp = paintMasks.tmp || (paintMasks.tmp = document.createElement("canvas"));
+  tmp.width = W; tmp.height = H;
+  const tx = tmp.getContext("2d");
+  ctx.fillStyle = "#fff";
+  masks.forEach(m => {
+    const path = pathOf(m, W, H);
+    if (m.invert) {
+      tx.clearRect(0, 0, W, H); tx.fillStyle = "#fff"; tx.fillRect(0, 0, W, H);
+      tx.globalCompositeOperation = "destination-out"; tx.fill(path, "evenodd");
+      tx.globalCompositeOperation = "source-over";
+      ctx.drawImage(tmp, 0, 0);
+    } else ctx.fill(path, "evenodd");
+  });
+}
+// contours animés : chaque masque a son épaisseur, sa couleur et son modificateur
+function paintStrokes(ctx, masks, W, H, tsec, bands) {
+  ctx.clearRect(0, 0, W, H);
+  masks.forEach(m => {
+    const sw0 = m.strokeW || 0;
+    if (sw0 <= 0) return;
+    const rate = (m.strokeSpd || 10) / 10, base = hexToRgb(m.strokeCol || "#FF8C1A");
+    let sw = sw0, col = base;
+    const mod = m.strokeMod | 0;
+    if (mod === 1) sw *= 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(tsec * rate * 2 * Math.PI));
+    else if (mod === 2) { const hsv = rgbToHsv(base); col = hsvToRgb((hsv[0] + tsec * rate) % 1, hsv[1], hsv[2]); }
+    else if (mod === 3) sw *= state.react ? 1 + (state.gain == null ? 0.5 : state.gain) * 2 * bands[1] : 1;
+    ctx.strokeStyle = "rgb(" + col.map(v => Math.round(v * 255)).join(",") + ")";
+    ctx.lineWidth = 2 * sw * W / 1280;   // même épaisseur que l'ancien contour : sw de chaque côté du bord
+    ctx.lineJoin = "round";
+    ctx.stroke(pathOf(m, W, H));
+  });
+}
+// couleur HSV -> RGB (0..1), pour le contour qui change de teinte
+function hsvToRgb(h, s, v) {
+  const i = Math.floor(h * 6), f = h * 6 - i;
+  const p = v * (1 - s), q = v * (1 - f * s), t = v * (1 - (1 - f) * s);
+  switch (i % 6) {
+    case 0: return [v, t, p]; case 1: return [q, v, p]; case 2: return [p, v, t];
+    case 3: return [p, q, v]; case 4: return [t, p, v]; default: return [v, p, q];
+  }
+}
+
+// ------------------------------------------------------------ un calque = un canvas WebGL empilé
+// réglages par défaut des cartes RSS (les valeurs de position et de taille sont en % du cadre)
+const FEED_STYLE_DEFAULT = { bg: "#0b0f14", card: "#15202b", border: "#FF8C1A", title: "#ffffff", text: "#d9e1e8", src: "#FF8C1A",
+  x: 7, y: 12.5, w: 86, h: 75, tSize: 54, bSize: 34, tLines: 2, bLines: 4, showSummary: true, showSource: true, showDate: true };
+const wordsOf = s => (s || "").toLowerCase().split(",").map(w => w.trim()).filter(Boolean);
+
+// ---- motifs de solide écrits en GLSL : contrôle de compilation et assemblage du shader
+const glslCache = new Map();
+const probeGL = document.createElement("canvas").getContext("webgl2");
+function glslOk(code) {
+  if (!code || !code.trim()) return "";
+  if (glslCache.has(code)) return glslCache.get(code);
+  let res = "ok";
+  if (!probeGL) res = "WebGL 2 indisponible";
+  else {
+    const src = "#version 300 es\nprecision highp float;\nout vec4 o;\nfloat userSol0(vec2 t, float sc, float tm) {\n" + code + "\nreturn 0.0;\n}\nvoid main() { o = vec4(userSol0(vec2(0.5), 0.5, 0.0)); }";
+    const vs = probeGL.createShader(probeGL.VERTEX_SHADER);
+    probeGL.shaderSource(vs, "#version 300 es\nvoid main() { gl_Position = vec4(0.0); }"); probeGL.compileShader(vs);
+    const fs = probeGL.createShader(probeGL.FRAGMENT_SHADER);
+    probeGL.shaderSource(fs, src); probeGL.compileShader(fs);
+    if (!probeGL.getShaderParameter(fs, probeGL.COMPILE_STATUS)) res = probeGL.getShaderInfoLog(fs) || "erreur de compilation";
+    probeGL.deleteShader(vs); probeGL.deleteShader(fs);
+  }
+  glslCache.set(code, res);
+  return res;
+}
+// codes valides des deux solides ("" si vide ou invalide)
+function codesOf(l) {
+  return [0, 1].map(i => { const c = (((l.solids || [])[i] || {}).code || "").trim(); return c && glslOk(c) === "ok" ? c : ""; });
+}
+function buildFS(codes) {
+  return FS.replace("__USER0__", () => codes[0]).replace("__USER1__", () => codes[1]);
+}
+
+class Layer {
+  constructor(id, codes) {
+    this.id = id;
+    this.codes = codes || ["", ""];
+    this.cv = document.createElement("canvas");
+    this.cv.className = "lay";
+    document.body.appendChild(this.cv);
+    const gl = this.cv.getContext("webgl2", { premultipliedAlpha: false, alpha: true, antialias: false });
+    if (!gl) throw new Error("WebGL 2 indisponible");
+    this.gl = gl;
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl, gl.VERTEX_SHADER, VS));
+    gl.attachShader(prog, compile(gl, gl.FRAGMENT_SHADER, buildFS(this.codes)));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    gl.useProgram(prog);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+    const aPos = gl.getAttribLocation(prog, "aPos");
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+    this.tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.U = {};
+    UNAMES.forEach(n => this.U[n] = gl.getUniformLocation(prog, n));
+    gl.uniform1i(this.U.tex, 0);
+    const mkTex = () => {
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      // pixel transparent : sans données, la texture échantillonne du noir opaque
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0]));
+      return t;
+    };
+    this.maskTex = mkTex(); this.strokeTex = mkTex();
+    gl.uniform1i(this.U.maskTex, 1); gl.uniform1i(this.U.strokeTex, 2);
+    this.maskCv = document.createElement("canvas"); this.maskCv.width = 1280; this.maskCv.height = 720;
+    this.mctx = this.maskCv.getContext("2d");
+    this.strokeCv = document.createElement("canvas"); this.strokeCv.width = 1280; this.strokeCv.height = 720;
+    this.sctx = this.strokeCv.getContext("2d");
+    this.maskSig = null; this.strokeWas = false; this.hasMaskFlag = 0;
+    this.ptsBuf = new Float32Array(MAX_PTS * 2);
+    this.img = new Image();
+    this.video = document.createElement("video");
+    this.video.loop = true; this.video.muted = true; this.video.playsInline = true;
+    this.video.style.display = "none";
+    document.body.appendChild(this.video);
+    this.visual = null; this.mediaVer = undefined; this.mediaKey = null; this.url = null; this.playing = false;
+    this.folderVer = undefined; this.folderKey = null; this.photoUrls = []; this.photoCur = -1; this.photoLast = -Infinity; this.photoLoading = false;
+    this.card = document.createElement("canvas"); this.card.width = 1280; this.card.height = 720;
+    this.cx2 = this.card.getContext("2d"); this.cardLast = -Infinity; this.cardCur = -1; this.base = null;
+    this.gridCv = document.createElement("canvas"); this.gridCv.width = 1280; this.gridCv.height = 720;
+    drawGridRef(this.gridCv.getContext("2d"));
+    this.disp = [0.5, 0.5, 0.5, 0.5]; this.dispP = [0.5, 0.5, 0.5, 0.5]; this.dispSol = [0, 0];
+    this.resize();
+  }
+  resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.cv.width = Math.round(window.innerWidth * dpr);
+    this.cv.height = Math.round(window.innerHeight * dpr);
+    this.gl.viewport(0, 0, this.cv.width, this.cv.height);
+  }
+  async applyMedia(l) {
+    if (l.mediaVer === this.mediaVer && l.mediaKey === this.mediaKey) return;
+    const ver = l.mediaVer;
+    this.mediaVer = ver; this.mediaKey = l.mediaKey;
+    if (this.url) URL.revokeObjectURL(this.url);
+    this.url = null;
+    let f = null;
+    try { f = await getFile(l.mediaKey); } catch (e) {}
+    if (this.mediaVer !== ver) return;   // une version plus récente est arrivée entre-temps
+    if (!f) { this.visual = null; this.video.removeAttribute("src"); return; }
+    this.url = URL.createObjectURL(f);
+    if (f.type.startsWith("video")) {
+      this.video.src = this.url; this.base = this.video; if (this.visual !== this.card) this.visual = this.video;
+      this.playing = true; this.video.play().catch(() => {});
+    } else {
+      this.img.src = this.url; this.base = this.img; if (this.visual !== this.card) this.visual = this.img;
+    }
+  }
+  async applyFolder(l) {
+    if (l.folderVer === this.folderVer && l.folderKey === this.folderKey) return;
+    const ver = l.folderVer;
+    this.folderVer = ver; this.folderKey = l.folderKey;
+    this.photoUrls.forEach(u => URL.revokeObjectURL(u));
+    this.photoUrls = []; this.photoCur = -1; this.photoLast = -Infinity;
+    let files = null;
+    try { files = await getFile(l.folderKey); } catch (e) {}
+    if (this.folderVer !== ver || !Array.isArray(files)) return;
+    this.photoUrls = files.map(f => URL.createObjectURL(f));
+  }
+  nextPhoto(l) {
+    const now = performance.now();
+    if (this.photoLoading || now - this.photoLast < (l.photoEvery || 80) * 100) return;
+    const n = this.photoUrls.length;
+    let idx = Math.floor(Math.random() * n);
+    if (n > 1 && idx === this.photoCur) idx = (idx + 1) % n;   // jamais deux fois la même d'affilée
+    this.photoCur = idx;
+    this.photoLoading = true;
+    this.photoLast = now;
+    const im = new Image();
+    im.src = this.photoUrls[idx];
+    im.decode().then(() => { this.img = im; this.base = im; if (this.visual !== this.card) this.visual = im; })
+      .catch(() => {})
+      .finally(() => { this.photoLoading = false; });
+  }
+  // messages retenus : filtres par mots-clés, puis ordre, puis nombre maximum
+  feedList(l) {
+    let items = (l.feedItems || []).slice();
+    const inc = wordsOf(l.feedInclude), exc = wordsOf(l.feedExclude);
+    const hay = it => ((it.t || "") + " " + (it.x || "")).toLowerCase();
+    if (inc.length) items = items.filter(it => inc.some(w => hay(it).includes(w)));
+    if (exc.length) items = items.filter(it => !exc.some(w => hay(it).includes(w)));
+    if (l.feedOrder === "old") items.reverse();
+    if (l.feedMax > 0) items = items.slice(0, l.feedMax);
+    return items;
+  }
+  nextCard(l) {
+    const now = performance.now();
+    if (this.visual === this.card && now - this.cardLast < (l.feedEvery || 80) * 100) return;
+    const items = this.feedList(l);
+    if (!items.length) { if (this.visual === this.card) this.visual = this.base; return; }
+    let idx;
+    if (l.feedOrder === "random") {
+      idx = Math.floor(Math.random() * items.length);
+      if (items.length > 1 && idx === this.cardCur) idx = (idx + 1) % items.length;   // jamais deux fois la même d'affilée
+    } else idx = (this.cardCur + 1) % items.length;
+    this.cardCur = idx; this.cardLast = now;
+    this.drawCard(items[idx], l);
+    this.visual = this.card;
+  }
+  drawCard(item, l) {
+    const st = Object.assign({}, FEED_STYLE_DEFAULT, l.feedStyle || {});
+    const x = this.cx2, W = this.card.width, H = this.card.height, k = W / 1280;
+    x.fillStyle = st.bg; x.fillRect(0, 0, W, H);
+    const rx = W * st.x / 100, ry = H * st.y / 100, rw = W * st.w / 100, rh = H * st.h / 100;
+    x.fillStyle = st.card; x.strokeStyle = st.border; x.lineWidth = 8 * k;
+    x.beginPath(); x.roundRect(rx, ry, rw, rh, 36 * k); x.fill(); x.stroke();
+    const tx = rx + rw * 0.055, maxW = rw * 0.89;
+    const wrap = (text, font, max) => {
+      x.font = font;
+      const out = []; let line = "";
+      (text || "").split(/\s+/).filter(Boolean).forEach(w => {
+        const t = line ? line + " " + w : w;
+        if (x.measureText(t).width > maxW && line) { out.push(line); line = w; } else line = t;
+      });
+      if (line) out.push(line);
+      if (out.length > max) { out.length = max; out[max - 1] = out[max - 1].replace(/\s?\S*$/, "") + "…"; }
+      return out;
+    };
+    x.textBaseline = "top";
+    const tf = `bold ${st.tSize * k}px Arial`, bf = `${st.bSize * k}px Arial`;
+    let y = ry + rh * 0.15;
+    x.fillStyle = st.title;
+    wrap(item.t, tf, st.tLines).forEach(t => { x.font = tf; x.fillText(t, tx, y); y += st.tSize * k * 1.22; });
+    if (st.showSummary) {
+      y += 24 * k; x.fillStyle = st.text;
+      wrap(item.x, bf, st.bLines).forEach(t => { x.font = bf; x.fillText(t, tx, y); y += st.bSize * k * 1.36; });
+    }
+    const foot = [st.showSource ? (l.feedSource || "") : "", st.showDate && item.d ? item.d : ""].filter(Boolean).join("  ·  ");
+    if (foot) { x.fillStyle = st.src; x.font = `${28 * k}px Arial`; x.fillText(foot, tx, ry + rh - rh * 0.1, maxW); }
+  }
+  playVideo(on) {
+    this.playing = on;
+    if (on && this.visual === this.video) this.video.play().catch(() => {});
+    else this.video.pause();
+  }
+  // met à jour les textures des masques (seulement si elles ont changé) et des contours (animés)
+  syncMasks(l, bands, tsec) {
+    const gl = this.gl;
+    const masks = (l.masks || []).filter(m => (m.points || []).length >= 3);
+    this.hasMaskFlag = masks.length ? 1 : 0;
+    const sig = JSON.stringify((l.masks || []).map(m => [m.points, m.tangents, m.curve, m.invert]));
+    if (sig !== this.maskSig) {
+      this.maskSig = sig;
+      paintMasks(this.mctx, masks, this.maskCv.width, this.maskCv.height);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.maskTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.maskCv);
+    }
+    const strokes = masks.some(m => (m.strokeW || 0) > 0);
+    if (strokes || this.strokeWas) {
+      paintStrokes(this.sctx, masks, this.strokeCv.width, this.strokeCv.height, tsec, bands);
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.strokeTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.strokeCv);
+    }
+    this.strokeWas = strokes;
+    gl.activeTexture(gl.TEXTURE0);
+  }
+  draw(l, pulse, k, bands = [0, 0, 0, 0]) {
+    const gl = this.gl, U = this.U;
+    gl.activeTexture(gl.TEXTURE0);
+    if (l.gridForce) this.visual = this.gridCv;
+    else {
+      if (l.feedOn && l.feedItems && l.feedItems.length) this.nextCard(l);
+      else {
+        if (this.visual === this.card) this.visual = this.base;
+        if (l.folderOn && this.photoUrls.length) this.nextPhoto(l);
+      }
+      if (this.visual === this.gridCv) this.visual = this.base;
+    }
+    // grille par défaut quand il n'y a aucun contenu ; masquée si un solide est actif ou si l'option « pas de grille » est cochée
+    const solidOn = (l.solids || []).some(so => so.on && (so.amt == null ? 0.5 : so.amt) > 0);
+    if (!this.visual && !l.gridOff && !solidOn) this.visual = this.gridCv;
+    const hasTex = this.visual === this.card || this.visual === this.gridCv || (!!this.visual && (this.visual === this.img ? (this.img.complete && this.img.naturalWidth > 0) : this.video.readyState >= 2));
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (hasTex) {
+      gl.bindTexture(gl.TEXTURE_2D, this.tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.visual);
+    }
+    const H = invert3(squareToQuad(l.corners));
+    const m = new Float32Array(9);
+    for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) m[c*3+r] = H[r][c];
+    gl.uniformMatrix3fv(U.invH, false, m);
+    gl.uniform2f(U.res, this.cv.width, this.cv.height);
+    gl.uniform1i(U.hasTex, hasTex ? 1 : 0);
+    gl.uniform1i(U.inv, l.invert ? 1 : 0);
+    const poly = [];
+    const n = poly.length;
+    this.ptsBuf.fill(0);
+    for (let i = 0; i < n; i++) { this.ptsBuf[i*2] = poly[i][0]; this.ptsBuf[i*2+1] = poly[i][1]; }
+    gl.uniform2fv(U.pts, this.ptsBuf);
+    gl.uniform1i(U.pcount, n);
+    this.syncMasks(l, bands, performance.now() / 1000);
+    // lier les textures de masque et de contour à leurs unités à chaque image (sinon le contour vaut du noir opaque)
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.maskTex);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.strokeTex);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(U.hasMask, this.hasMaskFlag);
+    gl.uniform1f(U.pulse, pulse);
+
+    // effets empilés : valeurs affichées qui rejoignent les réglages (fondu)
+    const fxArr = new Int32Array(4), amtArr = new Float32Array(4), prmArr = new Float32Array(4), angArr = new Float32Array(4);
+    for (let i = 0; i < 4; i++) {
+      const sl = (l.slots || [])[i] || {};
+      this.disp[i] += ((sl.amt == null ? 0.5 : sl.amt) - this.disp[i]) * k;
+      this.dispP[i] += ((sl.p == null ? 0.5 : sl.p) - this.dispP[i]) * k;
+      fxArr[i] = sl.fx | 0;
+      // réaction par effet : 0 = son global, 1-3 = graves, médiums, aigus, 4 = aucune
+      const bd = sl.band | 0;
+      const gain = state.gain == null ? 0.5 : state.gain;
+      const f = bd === 4 ? 1 : bd === 0 ? (state.react ? pulse : 1) : (state.react ? 1 + gain * 2 * bands[bd] : 1);
+      amtArr[i] = this.disp[i] * f;
+      prmArr[i] = this.dispP[i];
+      angArr[i] = ((sl.ang || 0) * Math.PI) / 180;
+    }
+    gl.uniform1iv(U.fxs, fxArr);
+    gl.uniform1fv(U.amts, amtArr);
+    gl.uniform1fv(U.prms, prmArr);
+    gl.uniform1fv(U.angs, angArr);
+
+    // solides : couleur, texture, intensité, échelle, vitesse, teinte, mode
+    const solCol = new Float32Array(6), solTex = new Int32Array(2), solMode = new Int32Array(2);
+    const solAmt = new Float32Array(2), solScale = new Float32Array(2), solSpd = new Float32Array(2), solHue = new Float32Array(2), solAng = new Float32Array(2), solFx = new Int32Array(2);
+    for (let i = 0; i < 2; i++) {
+      const so = (l.solids || [])[i] || {};
+      const hex = (so.col || "#ff8c1a").replace("#", "");
+      solCol[i*3]   = parseInt(hex.slice(0, 2), 16) / 255;
+      solCol[i*3+1] = parseInt(hex.slice(2, 4), 16) / 255;
+      solCol[i*3+2] = parseInt(hex.slice(4, 6), 16) / 255;
+      solTex[i] = (so.tex | 0) === 13 && !this.codes[i] ? 0 : (so.tex | 0);
+      solMode[i] = so.mode | 0;
+      solScale[i] = so.scale == null ? 0.5 : so.scale;
+      solSpd[i] = so.spd == null ? 0.3 : so.spd;
+      solAng[i] = ((so.ang || 0) * Math.PI) / 180;
+      solFx[i] = so.fx ? 1 : 0;
+      solHue[i] = so.hue == null ? 0 : so.hue;
+      this.dispSol[i] += ((so.on ? (so.amt == null ? 0.5 : so.amt) : 0) - this.dispSol[i]) * k;
+      // réaction par solide : par défaut aucune (4), pour garder le comportement précédent
+      const sbd = so.band == null ? 4 : so.band | 0;
+      const gain = state.gain == null ? 0.5 : state.gain;
+      const sf = sbd === 4 ? 1 : sbd === 0 ? (state.react ? pulse : 1) : (state.react ? 1 + gain * 2 * bands[sbd] : 1);
+      solAmt[i] = Math.min(1, this.dispSol[i] * sf);
+    }
+    gl.uniform3fv(U.solCol, solCol);
+    gl.uniform1iv(U.solTex, solTex);
+    gl.uniform1fv(U.solAng, solAng);
+    gl.uniform1iv(U.solFx, solFx);
+    gl.uniform1iv(U.solMode, solMode);
+    gl.uniform1fv(U.solAmt, solAmt);
+    gl.uniform1fv(U.solScale, solScale);
+    gl.uniform1fv(U.solSpd, solSpd);
+    gl.uniform1fv(U.solHue, solHue);
+
+    gl.uniform1f(U.time, performance.now() / 1000);
+    gl.uniform1f(U.opa, l.opacity == null ? 1 : l.opacity);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+}
+
+// ------------------------------------------------------------ synchronisation des calques
+const byId = new Map();
+let layers = [];
+function sync() {
+  const ids = new Set(state.layers.map(l => l.id));
+  for (const [id, o] of byId) {
+    if (!ids.has(id)) { o.cv.remove(); o.video.remove(); byId.delete(id); }
+  }
+  state.layers.forEach((l, i) => {
+    let o = byId.get(l.id);
+    const codes = codesOf(l), sig = JSON.stringify(codes);
+    if (o && o.sig !== sig) { o.cv.remove(); o.video.remove(); byId.delete(l.id); o = null; }   // code GLSL modifié : on recrée le calque
+    if (!o) { o = new Layer(l.id, codes); o.sig = sig; byId.set(l.id, o); }
+    o.cv.style.zIndex = String(i + 1);
+    o.cv.style.display = l.on === false ? "none" : "block";
+    o.applyMedia(l);
+    o.applyFolder(l);
+  });
+  layers = state.layers.map(l => byId.get(l.id));
+}
+function togglePlay() {
+  if (!music.src && !layers.some(o => o.visual === o.video)) return;
+  attachMusic();
+  if (actx.state === "suspended") actx.resume();
+  const run = music.paused;
+  if (run) music.play().catch(() => {}); else music.pause();
+  layers.forEach(o => o.playVideo(run));
+}
+function pauseAll() {
+  music.pause();
+  layers.forEach(o => o.playVideo(false));
+}
+
+// ------------------------------------------------------------ scènes (timeline)
+let tlKey = null, tlStart = 0;
+// renvoie les deux instantanés à mélanger et le facteur de fondu, ou null si la timeline est arrêtée
+function timelineAt(now) {
+  const sc = state.scenes || [];
+  if (!state.tlCmd || state.tlCmd.type !== "play" || !sc.length) return null;
+  if (tlKey !== state.tlCmd.n) { tlKey = state.tlCmd.n; tlStart = now; }
+  const loop = state.tlLoop !== false;
+  const total = sc.reduce((a, s) => a + Math.max(0.5, s.dur), 0);
+  let t = (now - tlStart) / 1000;
+  if (!loop && t >= total) return { a: sc[sc.length - 1].snap, b: sc[sc.length - 1].snap, f: 0 };
+  t = t % total;
+  let acc = 0;
+  for (let i = 0; i < sc.length; i++) {
+    const d = Math.max(0.5, sc[i].dur);
+    if (t < acc + d) {
+      const local = t - acc;
+      const fade = Math.min(sc[i].fade || 0, d);
+      const prev = i > 0 ? i - 1 : (loop ? sc.length - 1 : -1);
+      if (fade > 0 && local < fade && prev >= 0) return { a: sc[prev].snap, b: sc[i].snap, f: local / fade };
+      return { a: sc[i].snap, b: sc[i].snap, f: 0 };
+    }
+    acc += d;
+  }
+  return null;
+}
+// calque vu par la timeline : opacité et coins mélangés ; masques, effets et solides changent à mi-fondu
+function blendLayer(l, tl) {
+  const A = tl.a[l.id] || tl.b[l.id], B = tl.b[l.id] || tl.a[l.id];
+  if (!A || !B) return l;
+  const f = tl.f, lerp = (x, y) => x + (y - x) * f;
+  const pick = k => (f > 0.5 ? (B[k] || A[k]) : (A[k] || B[k])) || l[k];
+  const cA = A.corners || l.corners, cB = B.corners || l.corners;
+  return Object.assign({}, l, {
+    on: f > 0.5 ? B.on : A.on,
+    opacity: lerp(A.opacity == null ? 1 : A.opacity, B.opacity == null ? 1 : B.opacity),
+    corners: cA.map((p, i) => [lerp(p[0], cB[i][0]), lerp(p[1], cB[i][1])]),
+    masks: pick("masks"), slots: pick("slots"), solids: pick("solids")
+  });
+}
+
+// ------------------------------------------------------------ boucle de rendu
+// petit point quasi invisible qui change à chaque image : force le navigateur (OBS) à redessiner les canevas WebGL
+const tickEl = document.createElement("div");
+tickEl.id = "repaint-tick";
+tickEl.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;pointer-events:none;z-index:99999;background:rgba(0,0,0,0.01)";
+document.body.appendChild(tickEl);
+let frameN = 0;
+let lastFrame = performance.now();
+function frame() {
+  const now = performance.now();
+  const dt = Math.min((now - lastFrame) / 1000, 0.2);
+  lastFrame = now;
+  const fadeS = (state.fadeT == null ? 10 : state.fadeT) / 10;
+  const k = fadeS > 0 ? 1 - Math.exp(-dt / (fadeS / 3)) : 1;
+  const bands = readBands();
+  const pulse = state.react ? 1 + (state.gain == null ? 0.5 : state.gain) * 2 * bands[0] : 1;
+  tickEl.style.background = (frameN++ & 1) ? "rgba(0,0,0,0.01)" : "rgba(0,0,0,0.02)";
+  const tl = timelineAt(now);
+  state.layers.forEach(l => {
+    const lv = tl ? blendLayer(l, tl) : l;
+    const o = byId.get(l.id);
+    if (!o) return;
+    o.cv.style.display = lv.on === false ? "none" : "block";
+    if (lv.on !== false) o.draw(lv, pulse, k, bands);
+  });
+  requestAnimationFrame(frame);
+}
+
+// ------------------------------------------------------------ mise à jour depuis le dock
+function applyState(s) {
+  Object.assign(state, s);
+  sync();
+  applyMusic();
+  if (state.cmd && state.cmd.n !== lastCmd) {
+    lastCmd = state.cmd.n;
+    if (state.cmd.type === "pause") pauseAll(); else togglePlay();
+  }
+}
+if ("BroadcastChannel" in window) {
+  new BroadcastChannel("mapping-studio").onmessage = e => {
+    if (e.data && e.data.type === "state") applyState(e.data.state);
+  };
+}
+window.addEventListener("storage", e => {
+  if (e.key !== KEY) return;
+  try { applyState(JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (err) {}
+});
+window.addEventListener("resize", () => byId.forEach(o => o.resize()));
+
+sync();
+applyMusic();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
